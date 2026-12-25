@@ -80,6 +80,7 @@
           <p id="pin-hint" class="text-[11px] text-slate-400 mt-2 text-center"></p>
         </div>
         <p id="pin-error" class="hidden text-xs font-semibold text-rose-600 text-center">Invalid username or password. Please try again.</p>
+        <p id="pin-auth-detail" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-center"></p>
         <div class="flex gap-2">
           <button type="button" id="pin-cancel-btn" class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer">
             Cancel
@@ -163,6 +164,7 @@
       dbStatus: {
         state: 'checking', // 'connected' | 'local_only' | 'error' | 'checking'
         detail: 'Checking Supabase connection…',
+        lastAuthError: null,
         realtime: 'idle', // 'SUBSCRIBED' | 'CHANNEL_ERROR' | 'TIMED_OUT' | 'CLOSED' | 'idle'
         lastSyncAt: null,
         userEmail: null,
@@ -592,10 +594,15 @@
       const sub = document.getElementById('pin-modal-sub');
       const hint = document.getElementById('pin-hint');
       const err = document.getElementById('pin-error');
+      const authDetail = document.getElementById('pin-auth-detail');
       const input = document.getElementById('pin-input');
       const userInput = document.getElementById('login-username');
 
       err.classList.add('hidden');
+      if (authDetail) {
+        authDetail.classList.add('hidden');
+        authDetail.textContent = '';
+      }
       input.value = '';
       if (userInput) userInput.value = roleKey || '';
 
@@ -1286,6 +1293,9 @@
 
       const rt = state.dbStatus.realtime === 'SUBSCRIBED' ? 'Realtime: ON' : `Realtime: ${state.dbStatus.realtime}`;
       const syncText = state.dbStatus.lastSyncAt ? `Synced ${fmtTime(state.dbStatus.lastSyncAt)}` : 'Not synced yet';
+      const authErrLine = state.dbStatus.lastAuthError
+        ? `<p class="text-[11px] text-rose-700 mt-1 font-mono">Last Supabase Auth error: ${esc(state.dbStatus.lastAuthError)}</p>`
+        : '';
 
       return `
         <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1298,6 +1308,7 @@
                 <span class="text-[11px] text-slate-400">• ${esc(syncText)}</span>
               </div>
               <p class="text-xs text-slate-600 mt-1">${esc(state.dbStatus.detail)}</p>
+              ${authErrLine}
             </div>
           </div>
           <button id="btn-test-db" type="button" class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
@@ -1382,7 +1393,9 @@
       const username = (document.getElementById('login-username')?.value || state.pendingLoginRole || '').trim().toLowerCase();
       const role = state.pendingLoginRole;
       const errEl = document.getElementById('pin-error');
+      const authDetail = document.getElementById('pin-auth-detail');
       const btn = document.getElementById('login-submit-btn');
+      let supabaseAuthError = '';
 
       if (sb && username && entered) {
         if (btn) btn.disabled = true;
@@ -1390,6 +1403,7 @@
           const email = username.includes('@') ? username : `${username}@local.app`;
           const { error } = await sb.auth.signInWithPassword({ email, password: entered });
           if (!error) {
+            state.dbStatus.lastAuthError = null;
             await syncFromSupabase();
             startRealtimeSync();
             if (btn) btn.disabled = false;
@@ -1398,8 +1412,11 @@
             toast(`Signed in as ${username} (Supabase Live)`, 'success');
             return;
           }
-        } catch {
-          /* fall back to local prototype PIN check */
+          supabaseAuthError = error.message || 'Supabase sign-in rejected credentials.';
+          state.dbStatus.lastAuthError = supabaseAuthError;
+        } catch (err) {
+          supabaseAuthError = err?.message || 'Network/auth error contacting Supabase.';
+          state.dbStatus.lastAuthError = supabaseAuthError;
         }
         if (btn) btn.disabled = false;
       }
@@ -1415,11 +1432,18 @@
 
       if (!ok) {
         errEl.classList.remove('hidden');
+        if (authDetail && supabaseAuthError) {
+          authDetail.textContent = `Supabase Auth: ${supabaseAuthError}`;
+          authDetail.classList.remove('hidden');
+        }
         return;
       }
       closePinModal();
       await checkSupabaseConnection();
       enterRole(role);
+      if (supabaseAuthError) {
+        toast(`Entered ${role.toUpperCase()} in Local Demo mode (${supabaseAuthError})`, 'info');
+      }
     });
 
     window.addEventListener('DOMContentLoaded', async () => {
