@@ -160,6 +160,13 @@
       checklist: loadChecklist(),
       applications: loadApps(),
       adminPin: localStorage.getItem(STORAGE_KEYS.ADMIN_PIN) || '0000',
+      dbStatus: {
+        state: 'checking', // 'connected' | 'local_only' | 'error' | 'checking'
+        detail: 'Checking Supabase connection…',
+        realtime: 'idle', // 'SUBSCRIBED' | 'CHANNEL_ERROR' | 'TIMED_OUT' | 'CLOSED' | 'idle'
+        lastSyncAt: null,
+        userEmail: null,
+      },
     };
 
     function loadWindows() {
@@ -204,11 +211,83 @@
       }
     }
 
+    async function checkSupabaseConnection() {
+      if (!sb) {
+        state.dbStatus = { state: 'error', detail: 'Supabase SDK not loaded', realtime: 'idle', lastSyncAt: state.dbStatus.lastSyncAt, userEmail: null };
+        return false;
+      }
+      try {
+        const { data: sessionData, error: sessionErr } = await sb.auth.getSession();
+        if (sessionErr) {
+          state.dbStatus = { state: 'error', detail: sessionErr.message || 'Auth check failed', realtime: state.dbStatus.realtime, lastSyncAt: state.dbStatus.lastSyncAt, userEmail: null };
+          return false;
+        }
+        const session = sessionData?.session || null;
+        state.dbStatus.userEmail = session?.user?.email || null;
+
+        if (!session) {
+          // Verify reachability via RPC or fallback local-only state
+          const { error: rpcErr } = await sb.rpc('track_application', { p_code: 'TF-2027-0001' });
+          if (rpcErr) {
+            state.dbStatus = {
+              state: 'local_only',
+              detail: 'Offline / Local Demo (Not signed in)',
+              realtime: state.dbStatus.realtime,
+              lastSyncAt: state.dbStatus.lastSyncAt,
+              userEmail: null,
+            };
+            return false;
+          }
+          state.dbStatus = {
+            state: 'local_only',
+            detail: 'Reachable (Sign in for live DB sync)',
+            realtime: state.dbStatus.realtime,
+            lastSyncAt: state.dbStatus.lastSyncAt,
+            userEmail: null,
+          };
+          return false;
+        }
+
+        const { error: dbErr } = await sb.from('applications').select('code', { head: true, count: 'exact' });
+        if (dbErr) {
+          state.dbStatus = {
+            state: 'error',
+            detail: dbErr.message || 'Query failed',
+            realtime: state.dbStatus.realtime,
+            lastSyncAt: state.dbStatus.lastSyncAt,
+            userEmail: session.user.email,
+          };
+          return false;
+        }
+
+        state.dbStatus = {
+          state: 'connected',
+          detail: `Connected (${session.user.email})`,
+          realtime: state.dbStatus.realtime,
+          lastSyncAt: new Date().toISOString(),
+          userEmail: session.user.email,
+        };
+        return true;
+      } catch (err) {
+        state.dbStatus = {
+          state: 'error',
+          detail: err?.message || 'Network error',
+          realtime: state.dbStatus.realtime,
+          lastSyncAt: state.dbStatus.lastSyncAt,
+          userEmail: null,
+        };
+        return false;
+      }
+    }
+
     async function syncFromSupabase() {
       if (!sb) return;
       try {
         const { data: sessionData } = await sb.auth.getSession();
-        if (!sessionData?.session) return;
+        if (!sessionData?.session) {
+          await checkSupabaseConnection();
+          return;
+        }
 
         const { data: chkRows } = await sb.from('checklist_items').select('label, sort_order').order('sort_order', { ascending: true });
         if (Array.isArray(chkRows) && chkRows.length > 0) {
@@ -216,7 +295,13 @@
           localStorage.setItem(STORAGE_KEYS.CHECKLIST, JSON.stringify(state.checklist));
         }
 
-        const { data: appRows } = await sb.from('applications').select('*').order('created_at', { ascending: false });
+        const { data: appRows, error: appErr } = await sb.from('applications').select('*').order('created_at', { ascending: false });
+        if (appErr) {
+          state.dbStatus.state = 'error';
+          state.dbStatus.detail = appErr.message || 'Sync error';
+          return;
+        }
+
         if (Array.isArray(appRows) && appRows.length > 0) {
           const { data: histRows } = await sb.from('application_history').select('*').order('created_at', { ascending: true });
           const histByCode = {};
@@ -250,8 +335,17 @@
           }));
           localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
         }
+
+        state.dbStatus = {
+          state: 'connected',
+          detail: `Connected (${sessionData.session.user.email})`,
+          realtime: state.dbStatus.realtime,
+          lastSyncAt: new Date().toISOString(),
+          userEmail: sessionData.session.user.email,
+        };
       } catch {
-        /* fallback silently to localStorage */
+        state.dbStatus.state = 'error';
+        state.dbStatus.detail = 'Sync failed (using local cache)';
       }
     }
 
@@ -265,7 +359,10 @@
         .on('postgres_changes', { event: '*', schema: 'public', table: 'applications' }, scheduleRealtimeRefresh)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'application_history' }, scheduleRealtimeRefresh)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'checklist_items' }, scheduleRealtimeRefresh)
-        .subscribe();
+        .subscribe((status) => {
+          state.dbStatus.realtime = status;
+          if (state.activeRole === 'admin' && typeof render === 'function') render();
+        });
     }
 
     function scheduleRealtimeRefresh() {
@@ -326,7 +423,10 @@
               step_data: a.stepData || {},
             }));
             if (payload.length > 0) {
-              await sb.from('applications').upsert(payload, { onConflict: 'code' });
+              const { error } = await sb.from('applications').upsert(payload, { onConflict: 'code' });
+              if (!error) {
+                state.dbStatus.lastSyncAt = new Date().toISOString();
+              }
             }
           } catch {
             /* keep local copy */
@@ -1175,6 +1275,38 @@
       }
     }
 
+    function renderDbStatusBadge() {
+      const s = state.dbStatus.state;
+      const styles = {
+        connected: { dot: 'bg-emerald-500', pill: 'bg-emerald-50 text-emerald-800 border-emerald-200', label: 'DB Connected' },
+        local_only: { dot: 'bg-amber-500', pill: 'bg-amber-50 text-amber-800 border-amber-200', label: 'Local / Unauthenticated' },
+        error: { dot: 'bg-rose-500', pill: 'bg-rose-50 text-rose-800 border-rose-200', label: 'DB Error' },
+        checking: { dot: 'bg-slate-400 animate-pulse', pill: 'bg-slate-100 text-slate-700 border-slate-200', label: 'Checking DB…' },
+      }[s] || { dot: 'bg-slate-400', pill: 'bg-slate-100 text-slate-700 border-slate-200', label: 'Unknown' };
+
+      const rt = state.dbStatus.realtime === 'SUBSCRIBED' ? 'Realtime: ON' : `Realtime: ${state.dbStatus.realtime}`;
+      const syncText = state.dbStatus.lastSyncAt ? `Synced ${fmtTime(state.dbStatus.lastSyncAt)}` : 'Not synced yet';
+
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-start sm:items-center gap-3">
+            <span class="mt-1 sm:mt-0 w-2.5 h-2.5 rounded-full shrink-0 ${styles.dot}"></span>
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${styles.pill}">${styles.label}</span>
+                <span class="text-[11px] font-mono text-slate-500">${esc(rt)}</span>
+                <span class="text-[11px] text-slate-400">• ${esc(syncText)}</span>
+              </div>
+              <p class="text-xs text-slate-600 mt-1">${esc(state.dbStatus.detail)}</p>
+            </div>
+          </div>
+          <button id="btn-test-db" type="button" class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+            Test &amp; Sync DB
+          </button>
+        </div>
+      `;
+    }
+
     function renderAdminDashboard() {
       const root = document.getElementById('app');
       const total = state.applications.length;
@@ -1184,6 +1316,8 @@
       root.innerHTML = `
         ${renderStationHeader('Admin / Supervisor Overview', 'Live floor monitor across all windows.', 'Admin Portal', 'bg-slate-900 text-white')}
         <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+          ${renderDbStatusBadge()}
+
           <div class="grid grid-cols-3 gap-3">
             <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">Total</p><p class="text-2xl font-extrabold text-slate-900">${total}</p></div>
             <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">In Progress</p><p class="text-2xl font-extrabold text-blue-700">${active}</p></div>
@@ -1216,6 +1350,20 @@
       `;
 
       document.getElementById('btn-logout').addEventListener('click', () => enterRole(null));
+      document.getElementById('btn-test-db')?.addEventListener('click', async () => {
+        state.dbStatus.state = 'checking';
+        state.dbStatus.detail = 'Testing Supabase connection…';
+        render();
+        const ok = await checkSupabaseConnection();
+        if (ok) {
+          await syncFromSupabase();
+          startRealtimeSync();
+          toast('Supabase DB connected & synced', 'success');
+        } else {
+          toast(state.dbStatus.detail, 'info');
+        }
+        render();
+      });
     }
 
     function render() {
@@ -1270,10 +1418,12 @@
         return;
       }
       closePinModal();
+      await checkSupabaseConnection();
       enterRole(role);
     });
 
-    window.addEventListener('DOMContentLoaded', () => {
+    window.addEventListener('DOMContentLoaded', async () => {
+      await checkSupabaseConnection();
       enterRole(null);
     });
   </script>
