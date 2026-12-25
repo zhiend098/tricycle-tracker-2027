@@ -103,15 +103,14 @@
   <div id="print-slip-area" class="hidden"></div>
 
   <script>
-    // For Firebase JS SDK v7.20.0 and later, measurementId is optional
-    const firebaseConfig = {
-      apiKey: "AIzaSyBIgavHH0JPPTam3l6SQVcBXvnFlDkIwxM",
-      authDomain: "todatracker2027.firebaseapp.com",
-      projectId: "todatracker2027",
-      storageBucket: "todatracker2027.firebasestorage.app",
-      messagingSenderId: "87509688188",
-      appId: "1:87509688188:web:f4bdcf1ed14d66ab0dcef9",
-      measurementId: "G-8JFJS2VZMC"
+    const FIREBASE_CONFIG = {
+      apiKey: 'AIzaSyBIgavHH0JPPTam3l6SQVcBXvnFlDkIwxM',
+      authDomain: 'todatracker2027.firebaseapp.com',
+      projectId: 'todatracker2027',
+      storageBucket: 'todatracker2027.firebasestorage.app',
+      messagingSenderId: '87509688188',
+      appId: '1:87509688188:web:f4bdcf1ed14d66ab0dcef9',
+      measurementId: 'G-8JFJS2VZMC',
     };
     const isFirebaseConfigured = FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith('YOUR_');
     let fbAuth = null;
