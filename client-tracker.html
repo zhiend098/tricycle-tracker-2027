@@ -3,28 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>2027 Tricycle Franchise Renewal — Client Tracker</title>
+  <title>Tricycle Franchise Renewal Tracker (2027)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231e40af'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='sans-serif' font-size='14' font-weight='bold' fill='white'%3ETF%3C/text%3E%3C/svg%3E" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-</head>
-<body class="bg-slate-50 text-slate-900 font-sans min-h-screen antialiased">
-  <header class="bg-white border-b border-slate-200 sticky top-0 z-10">
-    <div class="max-w-4xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
-      <div>
-        <span class="text-[10px] font-extrabold uppercase tracking-wider text-royal-700">2027 Renewal</span>
-        <h1 class="text-sm sm:text-base font-bold text-slate-900 leading-tight">Tricycle Franchise Tracker</h1>
-      </div>
-      <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-        Client View
-      </span>
-    </div>
-  </header>
-  <main id="client-root"></main>
   <script>
     tailwind.config = {
       theme: {
@@ -44,7 +32,77 @@
         },
       },
     };
+  </script>
+  <style>
+    @media print {
+      body * { visibility: hidden !important; }
+      #print-slip-area, #print-slip-area * { visibility: visible !important; }
+      #print-slip-area {
+        position: fixed !important;
+        left: 0; top: 0; width: 100%;
+        padding: 24px;
+        background: #fff !important;
+      }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans min-h-screen antialiased">
 
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Username + Password Login Modal (Firebase Auth) -->
+  <div id="pin-modal" class="hidden fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-sm w-full p-6 space-y-5">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <span id="pin-modal-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-royal-50 text-royal-700 border border-royal-200">
+            Station Login
+          </span>
+          <h2 id="pin-modal-title" class="text-lg font-bold text-slate-900 mt-1.5">Station Sign In</h2>
+          <p id="pin-modal-sub" class="text-xs text-slate-500 mt-0.5">Sign in with your assigned station username &amp; password.</p>
+        </div>
+        <button id="pin-modal-close" type="button" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer" aria-label="Close">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <form id="pin-form" class="space-y-4">
+        <div>
+          <label for="login-username" class="block text-xs font-semibold text-slate-700 mb-1.5">Username</label>
+          <input id="login-username" type="text" required autocomplete="username" placeholder="e.g., w1, w4a, admin"
+            class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-royal-600" />
+        </div>
+        <div>
+          <label for="pin-input" class="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
+          <input id="pin-input" type="password" required autocomplete="current-password"
+            placeholder="••••••••"
+            class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-royal-600" />
+          <p id="pin-hint" class="text-[11px] text-slate-400 mt-2 text-center"></p>
+        </div>
+        <p id="pin-error" class="hidden text-xs font-semibold text-rose-600 text-center">Invalid username or password. Please try again.</p>
+        <p id="pin-auth-detail" class="hidden text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-center"></p>
+        <div class="flex gap-2">
+          <button type="button" id="pin-cancel-btn" class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer">
+            Cancel
+          </button>
+          <button type="submit" id="login-submit-btn" class="flex-1 px-4 py-2.5 rounded-xl bg-royal-700 hover:bg-royal-800 text-white text-sm font-semibold shadow-sm cursor-pointer">
+            Unlock GUI
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div id="app"></div>
+
+  <!-- Print Slip Container -->
+  <div id="print-slip-area" class="hidden"></div>
+
+  <script>
     const FIREBASE_CONFIG = {
       apiKey: 'YOUR_FIREBASE_API_KEY',
       authDomain: 'YOUR_PROJECT_ID.firebaseapp.com',
@@ -54,16 +112,28 @@
       appId: 'YOUR_APP_ID',
     };
     const isFirebaseConfigured = FIREBASE_CONFIG.apiKey && !FIREBASE_CONFIG.apiKey.startsWith('YOUR_');
+    let fbAuth = null;
     let fbDb = null;
     if (isFirebaseConfigured && typeof firebase !== 'undefined') {
       if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
+      fbAuth = firebase.auth();
       fbDb = firebase.firestore();
     }
 
     const STORAGE_KEYS = {
       APPS: 'tfrt_2027_rbac_apps_v2',
       WINDOWS: 'tfrt_2027_rbac_windows_v2',
+      CHECKLIST: 'tfrt_2027_rbac_checklist_v1',
+      ADMIN_PIN: 'tfrt_2027_rbac_admin_pin_v1',
+      LOCAL_ACCOUNTS: 'tfrt_2027_rbac_local_accounts_v1',
     };
+
+    const DEFAULT_CHECKLIST = [
+      'Traffic Division Inspection',
+      'Application Form',
+      'OR/CR Copy',
+      'Barangay Clearance',
+    ];
 
     const WINDOW_THEMES = {
       1: { bg: 'bg-blue-700', soft: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200' },
@@ -75,13 +145,47 @@
     };
 
     const DEFAULT_WINDOWS = [
-      { id: 1, short: 'W1', label: 'Window 1', title: 'Submission of Requirements / Documents' },
-      { id: 2, short: 'W2', label: 'Window 2', title: 'Payment of Fees' },
-      { id: 3, short: 'W3', label: 'Window 3', title: 'ID Processing' },
-      { id: 4, short: 'W4', label: 'Window 4', title: 'Health Cert / Green Card & Solid Waste' },
-      { id: 5, short: 'W5', label: 'Window 5', title: "Receiving of Mayor's Permit" },
-      { id: 6, short: 'W6', label: 'Window 6', title: 'Plates & Stickers Releasing' },
+      { id: 1, short: 'W1', label: 'Window 1', role: 'Intake & Requirements', title: 'Submission of Requirements / Documents', pin: '1111' },
+      { id: 2, short: 'W2', label: 'Window 2', role: 'Cashier / Assessment', title: 'Payment of Fees', pin: '2222' },
+      { id: 3, short: 'W3', label: 'Window 3', role: 'ID Issuance', title: 'ID Processing', pin: '3333' },
+      { id: 4, short: 'W4', label: 'Window 4', role: 'Health & Solid Waste', title: 'Health Cert / Green Card & Solid Waste', pin: '4444' },
+      { id: 5, short: 'W5', label: 'Window 5', role: 'Permits Desk', title: "Receiving of Mayor's Permit", pin: '5555' },
+      { id: 6, short: 'W6', label: 'Window 6', role: 'Releasing Desk', title: 'Plates & Stickers Releasing', pin: '6666' },
     ];
+
+    const SUB_STATIONS = {
+      w4a: {
+        roleKey: 'w4a', parentWindow: 4, short: 'W4.A', label: 'Window 4.A',
+        office: 'City Health Office', role: 'Sanitary & Health Inspection',
+        title: 'Health Certificate / Green Card', pin: '4441',
+        theme: { bg: 'bg-emerald-700', soft: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
+      },
+      w4b: {
+        roleKey: 'w4b', parentWindow: 4, short: 'W4.B', label: 'Window 4.B',
+        office: 'City Environment Office', role: 'Solid Waste Management',
+        title: 'Solid Waste Clearance', pin: '4442',
+        theme: { bg: 'bg-teal-700', soft: 'bg-teal-50', text: 'text-teal-700', border: 'border-teal-200' },
+      },
+    };
+
+    const state = {
+      activeRole: null,
+      pendingLoginRole: null,
+      selectedCode: null,
+      windows: loadWindows(),
+      checklist: loadChecklist(),
+      applications: loadApps(),
+      localAccounts: loadLocalAccounts(),
+      adminPin: localStorage.getItem(STORAGE_KEYS.ADMIN_PIN) || '0000',
+      dbStatus: {
+        state: 'checking',
+        detail: 'Checking Firebase connection…',
+        lastAuthError: null,
+        realtime: 'idle',
+        lastSyncAt: null,
+        userEmail: null,
+      },
+    };
 
     function loadWindows() {
       try {
@@ -92,6 +196,136 @@
       } catch {
         return DEFAULT_WINDOWS;
       }
+    }
+
+    function loadLocalAccounts() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.LOCAL_ACCOUNTS);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch {
+        return {};
+      }
+    }
+
+    function saveLocalAccounts() {
+      localStorage.setItem(STORAGE_KEYS.LOCAL_ACCOUNTS, JSON.stringify(state.localAccounts));
+    }
+
+    function getExpectedPinForRole(roleKey) {
+      if (state.localAccounts?.[roleKey]?.pin) return state.localAccounts[roleKey].pin;
+      if (roleKey === 'admin') return state.adminPin;
+      if (roleKey === 'w4a' || roleKey === 'w4b') return getStationMeta(roleKey).pin;
+      return getWin(Number(String(roleKey || '').replace('w', ''))).pin;
+    }
+
+    function loadChecklist() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.CHECKLIST);
+        if (!raw) return [...DEFAULT_CHECKLIST];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) && parsed.length > 0 ? parsed : [...DEFAULT_CHECKLIST];
+      } catch {
+        return [...DEFAULT_CHECKLIST];
+      }
+    }
+
+    async function checkFirebaseConnection() {
+      if (!isFirebaseConfigured) {
+        state.dbStatus = {
+          state: 'local_only',
+          detail: 'Paste your FIREBASE_CONFIG in index.html & client-tracker.html',
+          lastAuthError: state.dbStatus.lastAuthError,
+          realtime: 'idle',
+          lastSyncAt: state.dbStatus.lastSyncAt,
+          userEmail: null,
+        };
+        return false;
+      }
+      if (!fbAuth || !fbDb) {
+        state.dbStatus = { state: 'error', detail: 'Firebase SDK not loaded', lastAuthError: null, realtime: 'idle', lastSyncAt: state.dbStatus.lastSyncAt, userEmail: null };
+        return false;
+      }
+      try {
+        const user = fbAuth.currentUser;
+        state.dbStatus.userEmail = user?.email || null;
+        if (!user) {
+          state.dbStatus = {
+            state: 'local_only',
+            detail: 'Firebase ready (Sign in for live Firestore sync)',
+            lastAuthError: state.dbStatus.lastAuthError,
+            realtime: state.dbStatus.realtime,
+            lastSyncAt: state.dbStatus.lastSyncAt,
+            userEmail: null,
+          };
+          return false;
+        }
+        await fbDb.collection('applications').limit(1).get();
+        state.dbStatus = {
+          state: 'connected',
+          detail: `Connected (${user.email})`,
+          lastAuthError: null,
+          realtime: state.dbStatus.realtime,
+          lastSyncAt: new Date().toISOString(),
+          userEmail: user.email,
+        };
+        return true;
+      } catch (err) {
+        state.dbStatus = {
+          state: 'error',
+          detail: err?.message || 'Firestore connection error',
+          lastAuthError: state.dbStatus.lastAuthError,
+          realtime: state.dbStatus.realtime,
+          lastSyncAt: state.dbStatus.lastSyncAt,
+          userEmail: fbAuth?.currentUser?.email || null,
+        };
+        return false;
+      }
+    }
+
+    async function syncFromFirebase() {
+      if (!fbDb || !fbAuth?.currentUser) {
+        await checkFirebaseConnection();
+        return;
+      }
+      try {
+        const snap = await fbDb.collection('applications').orderBy('createdAt', 'desc').get();
+        state.applications = snap.docs.map((doc) => ({ code: doc.id, ...doc.data() }));
+        localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+        state.dbStatus = {
+          state: 'connected',
+          detail: `Connected (${fbAuth.currentUser.email})`,
+          lastAuthError: null,
+          realtime: state.dbStatus.realtime,
+          lastSyncAt: new Date().toISOString(),
+          userEmail: fbAuth.currentUser.email,
+        };
+      } catch (err) {
+        state.dbStatus.state = 'error';
+        state.dbStatus.detail = err?.message || 'Firestore sync failed';
+      }
+    }
+
+    let firestoreUnsub = null;
+
+    function startRealtimeSync() {
+      if (!fbDb || !fbAuth?.currentUser || firestoreUnsub) return;
+      state.dbStatus.realtime = 'SUBSCRIBED';
+      firestoreUnsub = fbDb.collection('applications').onSnapshot(
+        (snap) => {
+          state.applications = snap.docs
+            .map((doc) => ({ code: doc.id, ...doc.data() }))
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+          state.dbStatus.lastSyncAt = new Date().toISOString();
+          state.dbStatus.realtime = 'SUBSCRIBED';
+          if (typeof render === 'function') render();
+        },
+        (err) => {
+          state.dbStatus.realtime = 'ERROR';
+          state.dbStatus.detail = err?.message || 'Realtime listener error';
+        }
+      );
     }
 
     function loadApps() {
@@ -105,12 +339,26 @@
       }
     }
 
+    function saveApps() {
+      localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+      if (fbDb && fbAuth?.currentUser) {
+        const batch = fbDb.batch();
+        state.applications.forEach((a) => {
+          if (!a || !a.code) return;
+          batch.set(fbDb.collection('applications').doc(a.code), a, { merge: true });
+        });
+        batch.commit()
+          .then(() => { state.dbStatus.lastSyncAt = new Date().toISOString(); })
+          .catch(() => { /* keep local copy */ });
+      }
+    }
+
     function esc(s) {
       return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
     function fmtTime(iso) {
-      if (!iso) return '';
+      if (!iso) return '—';
       try {
         return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
       } catch {
@@ -118,203 +366,965 @@
       }
     }
 
-    const urlParams = new URLSearchParams(window.location.search);
-    let queryCode = (urlParams.get('code') || '').trim().toUpperCase();
-    let currentRemoteApp = null;
-    let isLoading = false;
+    function getWin(id) {
+      return state.windows.find((w) => w.id === Number(id)) || state.windows[0];
+    }
 
-    async function fetchAppFromFirebase(code) {
-      if (!fbDb || !code) return null;
-      try {
-        const snap = await fbDb.collection('applications').doc(code.toUpperCase()).get();
-        if (!snap.exists) return null;
-        const row = snap.data() || {};
+    function getStationMeta(roleKey) {
+      if (SUB_STATIONS[roleKey]) return SUB_STATIONS[roleKey];
+      const winId = Number(String(roleKey || '').replace('w', ''));
+      const w = getWin(winId);
+      return { ...w, roleKey: `w${w.id}`, theme: WINDOW_THEMES[w.id] };
+    }
+
+    function nextCode() {
+      const nums = state.applications.map((a) => Number(String(a.code).split('-').pop()) || 0);
+      const max = nums.length ? Math.max(...nums) : 0;
+      return `TF-2027-${String(max + 1).padStart(4, '0')}`;
+    }
+
+    function addHistory(app, windowId, action, note = '') {
+      const now = new Date().toISOString();
+      if (!Array.isArray(app.history)) app.history = [];
+      app.history.push({ windowId, action, note, timestamp: now });
+      app.updatedAt = now;
+    }
+
+    function toast(msg, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const styles = {
+        success: 'bg-emerald-700 text-white border-emerald-800',
+        error: 'bg-rose-700 text-white border-rose-800',
+        info: 'bg-slate-900 text-white border-slate-800',
+      };
+      const el = document.createElement('div');
+      el.className = `pointer-events-auto rounded-xl border px-4 py-3 text-xs font-semibold shadow-lg transition ${styles[type] || styles.info}`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.classList.add('opacity-0');
+        setTimeout(() => el.remove(), 250);
+      }, 3200);
+    }
+
+    function openPinModal(roleKey) {
+      state.pendingLoginRole = roleKey;
+      const modal = document.getElementById('pin-modal');
+      const badge = document.getElementById('pin-modal-badge');
+      const title = document.getElementById('pin-modal-title');
+      const sub = document.getElementById('pin-modal-sub');
+      const hint = document.getElementById('pin-hint');
+      const err = document.getElementById('pin-error');
+      const authDetail = document.getElementById('pin-auth-detail');
+      const input = document.getElementById('pin-input');
+      const userInput = document.getElementById('login-username');
+
+      err.classList.add('hidden');
+      if (authDetail) {
+        authDetail.classList.add('hidden');
+        authDetail.textContent = '';
+      }
+      input.value = '';
+      if (userInput) userInput.value = roleKey || '';
+
+      if (roleKey === 'admin') {
+        badge.textContent = 'Admin / Supervisor';
+        badge.className = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-slate-900 text-white';
+        title.textContent = 'Admin Portal Login';
+        sub.textContent = 'Full overview, floor monitor, settings & backup controls.';
+        hint.textContent = 'Firebase account: admin@local.app';
+      } else {
+        const meta = getStationMeta(roleKey);
+        const t = meta.theme;
+        badge.textContent = `${meta.label} • ${meta.role}`;
+        badge.className = `inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${t.soft} ${t.text} border ${t.border}`;
+        title.textContent = meta.title;
+        sub.textContent = 'Locks screen strictly to this assigned station workspace.';
+        hint.textContent = `Firebase account: ${roleKey}@local.app`;
+      }
+
+      modal.classList.remove('hidden');
+      setTimeout(() => input.focus(), 40);
+    }
+
+    function closePinModal() {
+      document.getElementById('pin-modal').classList.add('hidden');
+      state.pendingLoginRole = null;
+    }
+
+    function enterRole(role) {
+      state.activeRole = role;
+      state.selectedCode = null;
+      render();
+    }
+
+    function queueForWindow(winId) {
+      return state.applications.filter((a) => a.status !== 'Completed' && a.currentWindow === winId);
+    }
+
+    function queueForSubStation(roleKey) {
+      const appsAtW4 = state.applications.filter((a) => a.status !== 'Completed' && a.currentWindow === 4);
+      if (roleKey === 'w4a') {
         return {
-          code: row.code || snap.id,
-          applicantName: row.applicantName || '',
-          franchiseNo: row.franchiseNo || '',
-          currentWindow: row.currentWindow || 1,
-          handoffStatus: row.handoffStatus || 'Received',
-          status: row.status || 'In Progress',
-          completedWindows: row.completedWindows || [],
-          stepData: row.stepData || { w4: { healthStatus: 'Pending', wasteStatus: 'Pending' } },
-          history: row.history || [],
+          incoming: appsAtW4.filter((a) => a.handoffStatus === 'PendingReceive'),
+          active: appsAtW4.filter((a) => a.handoffStatus !== 'PendingReceive' && a.stepData?.w4?.healthStatus !== 'Passed'),
+          done: appsAtW4.filter((a) => a.stepData?.w4?.healthStatus === 'Passed'),
         };
-      } catch {
-        return null;
       }
+      return {
+        incoming: appsAtW4.filter((a) => !a.w4bReceivedAt),
+        active: appsAtW4.filter((a) => Boolean(a.w4bReceivedAt) && a.stepData?.w4?.wasteStatus !== 'Passed'),
+        done: appsAtW4.filter((a) => a.stepData?.w4?.wasteStatus === 'Passed'),
+      };
     }
 
-    async function lookupCode(code) {
-      queryCode = String(code || '').trim().toUpperCase();
-      if (!queryCode) {
-        currentRemoteApp = null;
-        isLoading = false;
-        render();
-        return;
-      }
-      isLoading = true;
-      render();
-      currentRemoteApp = await fetchAppFromFirebase(queryCode);
-      isLoading = false;
-      render();
+    function renderReceivedStampHtml(app, label = 'Received') {
+      const ts = label.includes('4.B') ? app.w4bReceivedAt : app.receivedAt;
+      const by = label.includes('4.B') ? app.w4bReceivedBy : app.receivedBy;
+      if (!ts) return '';
+      return `
+        <div class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+          <span>✓ ${esc(label)}</span>
+          <span class="text-emerald-600 font-normal">${fmtTime(ts)}${by ? ` • ${esc(by)}` : ''}</span>
+        </div>
+      `;
     }
 
-    function renderFloorStrip(windows, activeWinId) {
-      const card = (w) => {
-        const isActive = activeWinId === w.id;
-        const t = WINDOW_THEMES[w.id];
-        return `
-          <div class="rounded-xl border p-2.5 flex flex-col justify-between transition ${isActive ? `${t.soft} ${t.border} ring-2 ring-offset-1 ring-slate-300` : 'bg-white border-slate-200'}">
-            <span class="text-[10px] font-extrabold uppercase tracking-wider ${t.text}">${esc(w.short)}</span>
-            <p class="text-[11px] font-bold text-slate-900 leading-tight mt-1 line-clamp-2">${esc(w.title)}</p>
+    function renderReadOnlyRecordHtml(app) {
+      const w1 = app.stepData?.w1 || {};
+      const w2 = app.stepData?.w2 || {};
+      const w3 = app.stepData?.w3 || {};
+      const w4 = app.stepData?.w4 || {};
+      const w5 = app.stepData?.w5 || {};
+      return `
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2 text-xs">
+          <p class="font-bold uppercase tracking-wider text-slate-600 text-[10px]">Read-Only Prior Record</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div><span class="text-slate-500">W1 Checks:</span> <span class="font-semibold text-slate-800">${(w1.checks || []).length} items verified</span></div>
+            <div><span class="text-slate-500">W2 Payment:</span> <span class="font-semibold text-slate-800">${w2.orNo ? `O.R. #${esc(w2.orNo)} (₱${esc(w2.amount || '0')})` : '—'}</span></div>
+            <div><span class="text-slate-500">W3 ID No:</span> <span class="font-semibold text-slate-800">${w3.idNo ? esc(w3.idNo) : '—'}</span></div>
+            <div><span class="text-slate-500">W4.A Health:</span> <span class="font-semibold ${w4.healthStatus === 'Passed' ? 'text-emerald-700' : 'text-amber-700'}">${esc(w4.healthStatus || 'Pending')}</span></div>
+            <div><span class="text-slate-500">W4.B Waste:</span> <span class="font-semibold ${w4.wasteStatus === 'Passed' ? 'text-teal-700' : 'text-amber-700'}">${esc(w4.wasteStatus || 'Pending')}</span></div>
+            <div><span class="text-slate-500">W5 Permit:</span> <span class="font-semibold text-slate-800">${w5.permitNo ? esc(w5.permitNo) : '—'}</span></div>
           </div>
+        </div>
+      `;
+    }
+
+    function printSlip(app) {
+      const area = document.getElementById('print-slip-area');
+      if (!area) return;
+      const trackUrl = `${window.location.origin}${window.location.pathname.replace(/index\.html$/i, '')}client-tracker.html?code=${encodeURIComponent(app.code)}`;
+      area.classList.remove('hidden');
+      area.innerHTML = `
+        <div class="max-w-sm mx-auto border-2 border-slate-900 rounded-2xl p-5 text-center space-y-3 bg-white">
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">2027 Tricycle Franchise Renewal</p>
+          <p class="text-2xl font-mono font-extrabold text-slate-900">${esc(app.code)}</p>
+          <div id="print-qr-box" class="flex justify-center py-2"></div>
+          <div class="text-xs space-y-0.5 text-slate-700">
+            <p class="font-bold text-sm text-slate-900">${esc(app.applicantName)}</p>
+            <p>Franchise: <span class="font-mono font-semibold">${esc(app.franchiseNo)}</span></p>
+            <p>Date: ${fmtTime(app.createdAt)}</p>
+          </div>
+          <p class="text-[10px] text-slate-500">Scan QR to check your live status anytime.</p>
+        </div>
+      `;
+      const qrBox = document.getElementById('print-qr-box');
+      if (qrBox && typeof QRCode !== 'undefined') {
+        new QRCode(qrBox, { text: trackUrl, width: 140, height: 140 });
+      }
+      setTimeout(() => {
+        window.print();
+        area.classList.add('hidden');
+      }, 200);
+    }
+
+    function renderLanding() {
+      const root = document.getElementById('app');
+      const stationCard = (roleKey) => {
+        const meta = getStationMeta(roleKey);
+        const t = meta.theme;
+        const count = (roleKey === 'w4a' || roleKey === 'w4b')
+          ? (() => { const q = queueForSubStation(roleKey); return q.incoming.length + q.active.length; })()
+          : queueForWindow(meta.id).length;
+        return `
+          <button type="button" data-login="${roleKey}" class="text-left rounded-2xl bg-white border border-slate-200 hover:border-royal-600 hover:shadow-md p-4 transition cursor-pointer flex flex-col justify-between gap-3">
+            <div class="flex items-start justify-between gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${t.soft} ${t.text} border ${t.border}">${esc(meta.short)}</span>
+              <span class="text-xs font-bold text-slate-500">${count} in queue</span>
+            </div>
+            <div>
+              <p class="text-sm font-bold text-slate-900 leading-snug">${esc(meta.label)}</p>
+              <p class="text-xs text-slate-500 mt-0.5">${esc(meta.title)}</p>
+            </div>
+          </button>
         `;
       };
-      const door = `
-        <div class="rounded-xl border border-dashed border-slate-300 bg-slate-100 p-2.5 flex flex-col items-center justify-center text-center">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-600">OFFICE ENTRANCE</span>
-          <span class="text-[10px] text-slate-400 mt-0.5">Staff Entry Only</span>
-        </div>
-      `;
-      return `
-        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 items-stretch">
-          ${card(windows[0])}
-          ${card(windows[1])}
-          ${door}
-          ${card(windows[2])}
-          ${card(windows[3])}
-          ${card(windows[4])}
-          ${card(windows[5])}
-        </div>
-      `;
-    }
-
-    function render() {
-      const windows = loadWindows();
-      const apps = loadApps();
-      const app = queryCode ? (currentRemoteApp || apps.find((a) => String(a.code).toUpperCase() === queryCode)) : null;
-      const pct = !app ? 0 : app.status === 'Completed' ? 100 : Math.round(((app.currentWindow - 1) / 6) * 100);
-      let root = document.getElementById('client-root');
-      if (!root) {
-        if (!document.body) return;
-        root = document.createElement('main');
-        root.id = 'client-root';
-        document.body.appendChild(root);
-      }
 
       root.innerHTML = `
-        <div class="max-w-4xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8">
+          <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
-              <h2 class="text-base font-bold text-slate-900">Track Your Renewal</h2>
-              <p class="text-xs text-slate-500">Enter the tracking number from your Window 1 slip.</p>
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-royal-50 border border-royal-200 text-royal-700 text-[11px] font-bold uppercase tracking-wider">
+                2027 Franchise Renewal Portal
+              </span>
+              <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">Select Your Assigned Station</h1>
+              <p class="text-sm text-slate-500 mt-1">Sign in with your station username &amp; password (connected to Firebase Live).</p>
             </div>
             <div class="flex gap-2">
-              <input id="client-search" type="text" value="${esc(queryCode)}" placeholder="TF-2027-0001"
-                class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
-              <button id="client-search-btn" type="button"
-                class="px-4 py-2 rounded-xl bg-royal-700 hover:bg-royal-800 text-white text-sm font-semibold cursor-pointer shrink-0">
-                Check
+              <a href="client-tracker.html" target="_blank" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold">
+                Public Client Tracker ↗
+              </a>
+              <button type="button" data-login="admin" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold cursor-pointer">
+                Admin Portal
               </button>
             </div>
           </div>
 
-          <div class="space-y-4">
-            ${!queryCode ? `
-              <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1 shadow-xs">
-                <p class="text-sm font-bold text-slate-900">Enter Your Tracking Code</p>
-                <p class="text-xs text-slate-500">Use the code printed on your Window 1 QR slip (e.g., <span class="font-mono font-semibold">TF-2027-0001</span>).</p>
-              </div>
-            ` : isLoading ? `
-              <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1 shadow-xs">
-                <p class="text-sm font-bold text-slate-900">Checking live status…</p>
-                <p class="text-xs text-slate-500">Connecting to database for <span class="font-mono font-semibold">${esc(queryCode)}</span></p>
-              </div>
-            ` : !app ? `
-              <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1 shadow-xs">
-                <p class="text-sm font-bold text-slate-900">Code Not Found</p>
-                <p class="text-xs text-slate-500">No renewal record found for <span class="font-mono font-semibold">${esc(queryCode)}</span>. Please double-check your slip.</p>
-              </div>
-            ` : `
-              <div class="rounded-2xl bg-royal-700 text-white p-5 space-y-1.5 shadow-sm">
-                <div class="flex items-center justify-between text-xs text-royal-100">
-                  <span class="font-mono font-bold">${esc(app.code)}</span>
-                  <span>${pct}% Complete</span>
-                </div>
-                <p class="text-lg font-bold">${esc(app.applicantName)}</p>
-                <p class="text-xs text-royal-100">Franchise ${esc(app.franchiseNo)}</p>
-                <div class="w-full h-2.5 rounded-full bg-royal-900/60 overflow-hidden mt-2">
-                  <div class="h-full bg-white rounded-full" style="width:${pct}%"></div>
-                </div>
-              </div>
-
-              <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3 shadow-xs">
-                <p class="text-xs font-bold uppercase tracking-wider text-slate-700">Step-by-Step Progress</p>
-                ${windows.map((w) => {
-                  const done = (app.completedWindows || []).includes(w.id) || app.status === 'Completed';
-                  const active = app.currentWindow === w.id && app.status !== 'Completed';
-                  return `
-                    <div class="flex items-start gap-2.5 text-xs sm:text-sm">
-                      <span class="mt-0.5 w-5 h-5 rounded-full flex items-center justify-center shrink-0 font-bold text-[10px] ${done ? 'bg-emerald-600 text-white' : active ? 'bg-royal-700 text-white' : 'bg-slate-200 text-slate-600'}">${done ? '✓' : w.id}</span>
-                      <div class="min-w-0 flex-1">
-                        <p class="font-semibold ${active ? 'text-royal-800' : 'text-slate-800'}">${esc(w.label)} — ${esc(w.title)}</p>
-                        ${w.id === 4 ? `
-                          <div class="mt-1.5 space-y-1 text-[11px]">
-                            <div class="flex items-center justify-between rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5">
-                              <span class="font-semibold text-emerald-900">W4.A City Health (Sanitary)</span>
-                              <span class="font-bold ${app.stepData?.w4?.healthStatus === 'Passed' ? 'text-emerald-700' : 'text-amber-700'}">${app.stepData?.w4?.healthStatus || 'Pending'}</span>
-                            </div>
-                            <div class="flex items-center justify-between rounded-lg bg-teal-50 border border-teal-200 px-2.5 py-1.5">
-                              <span class="font-semibold text-teal-900">W4.B City Environment (Solid Waste)</span>
-                              <span class="font-bold ${app.stepData?.w4?.wasteStatus === 'Passed' ? 'text-teal-700' : 'text-amber-700'}">${app.stepData?.w4?.wasteStatus || 'Pending'}</span>
-                            </div>
-                          </div>
-                        ` : ''}
-                        ${active ? `<p class="text-[11px] text-royal-600 font-medium mt-0.5">${app.handoffStatus === 'PendingReceive' ? 'In Transit — awaiting window receive' : 'Currently here'}</p>` : ''}
-                      </div>
-                    </div>
-                  `;
-                }).join('')}
-              </div>
-
-              <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-2.5 shadow-xs">
-                <p class="text-xs font-bold uppercase tracking-wider text-slate-700">Updates</p>
-                ${[...(app.history || [])].reverse().map((h) => `
-                  <div class="border-b last:border-b-0 border-slate-100 pb-2 last:pb-0 text-xs sm:text-sm">
-                    <div class="flex justify-between font-semibold text-slate-800">
-                      <span>Window ${h.windowId}</span>
-                      <span class="text-[10px] text-slate-400 font-normal">${fmtTime(h.timestamp)}</span>
-                    </div>
-                    <p class="text-slate-500">${esc(h.action)}${h.note ? ` — ${esc(h.note)}` : ''}</p>
-                  </div>
-                `).join('')}
-              </div>
-            `}
-          </div>
-
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 shadow-xs">
-            <p class="text-xs font-bold uppercase tracking-wider text-slate-600">Office Floor Strip</p>
-            ${renderFloorStrip(windows, app ? app.currentWindow : null)}
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            ${stationCard('w1')}
+            ${stationCard('w2')}
+            ${stationCard('w3')}
+            ${stationCard('w4a')}
+            ${stationCard('w4b')}
+            ${stationCard('w5')}
+            ${stationCard('w6')}
           </div>
         </div>
       `;
 
-      const searchBtn = document.getElementById('client-search-btn');
-      const searchInput = document.getElementById('client-search');
-      if (searchBtn && searchInput) {
-        searchBtn.addEventListener('click', () => lookupCode(searchInput.value));
-        searchInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') lookupCode(e.target.value);
+      root.querySelectorAll('[data-login]').forEach((btn) => {
+        btn.addEventListener('click', () => openPinModal(btn.getAttribute('data-login')));
+      });
+    }
+
+    function renderStationHeader(title, subtitle, badgeText, badgeClass) {
+      return `
+        <header class="bg-white border-b border-slate-200 sticky top-0 z-20">
+          <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${badgeClass}">${esc(badgeText)}</span>
+              <h1 class="text-sm sm:text-base font-bold text-slate-900 truncate mt-0.5">${esc(title)}</h1>
+              <p class="text-[11px] text-slate-500 truncate">${esc(subtitle)}</p>
+            </div>
+            <button id="btn-logout" type="button" class="px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+              Switch Station
+            </button>
+          </div>
+        </header>
+      `;
+    }
+
+    function renderWindow1() {
+      const root = document.getElementById('app');
+      const w = getWin(1);
+      const t = WINDOW_THEMES[1];
+      const recent = [...state.applications].slice(0, 8);
+
+      root.innerHTML = `
+        ${renderStationHeader(w.title, 'Create new renewal record, check requirements, and print QR slip.', `${w.label} • Intake`, `${t.soft} ${t.text} border ${t.border}`)}
+        <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <section class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <h2 class="text-sm font-bold text-slate-900">New Renewal Application</h2>
+            <form id="w1-form" class="space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Applicant Name *</label>
+                  <input id="w1-name" required type="text" placeholder="Juan Dela Cruz" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"/>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Franchise No. *</label>
+                  <input id="w1-franchise" required type="text" placeholder="TRI-2027-200" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"/>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Plate No.</label>
+                  <input id="w1-plate" type="text" placeholder="AB-1234" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase focus:outline-none focus:ring-2 focus:ring-blue-600"/>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Contact No.</label>
+                  <input id="w1-contact" type="text" placeholder="0917-000-0000" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"/>
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <p class="text-xs font-bold uppercase tracking-wider text-slate-600">Requirements Checklist</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  ${state.checklist.map((item, idx) => `
+                    <label class="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 cursor-pointer">
+                      <input type="checkbox" class="w1-chk rounded border-slate-300 text-blue-700" value="${esc(item)}" id="w1-chk-${idx}"/>
+                      <span>${esc(item)}</span>
+                    </label>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
+                <textarea id="w1-notes" rows="2" placeholder="Optional remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+              </div>
+
+              <button type="submit" class="w-full px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold cursor-pointer">
+                Create Record, Print Slip &amp; Forward to Window 2
+              </button>
+            </form>
+          </section>
+
+          <section class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+            <h2 class="text-sm font-bold text-slate-900">Recent Applications</h2>
+            <div class="space-y-2">
+              ${recent.length === 0 ? `<p class="text-xs text-slate-400">No applications yet. Submit the first record on the left.</p>` : recent.map((a) => `
+                <div class="rounded-xl border border-slate-200 p-3 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0">
+                    <p class="font-mono font-bold text-slate-900">${esc(a.code)}</p>
+                    <p class="text-slate-600 truncate">${esc(a.applicantName)} • ${esc(a.franchiseNo)}</p>
+                  </div>
+                  <button type="button" data-print="${esc(a.code)}" class="px-2.5 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 font-semibold text-slate-700 cursor-pointer shrink-0">
+                    Print QR
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        </main>
+      `;
+
+      document.getElementById('btn-logout').addEventListener('click', () => enterRole(null));
+      root.querySelectorAll('[data-print]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const found = state.applications.find((a) => a.code === b.getAttribute('data-print'));
+          if (found) printSlip(found);
+        });
+      });
+
+      document.getElementById('w1-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const checks = [...document.querySelectorAll('.w1-chk:checked')].map((el) => el.value);
+        const now = new Date().toISOString();
+        const app = {
+          code: nextCode(),
+          applicantName: document.getElementById('w1-name').value.trim(),
+          franchiseNo: document.getElementById('w1-franchise').value.trim().toUpperCase(),
+          plateNo: document.getElementById('w1-plate').value.trim().toUpperCase(),
+          contactNo: document.getElementById('w1-contact').value.trim(),
+          currentWindow: 2,
+          handoffStatus: 'PendingReceive',
+          receivedAt: null,
+          receivedBy: null,
+          w4bReceivedAt: null,
+          w4bReceivedBy: null,
+          status: 'In Progress',
+          completedWindows: [1],
+          stepData: {
+            w1: { checks, notes: document.getElementById('w1-notes').value.trim() },
+            w2: { orNo: '', amount: '', certPrinted: false, notes: '' },
+            w3: { idNo: '', photoTaken: false, detailsVerified: false, idIssued: false, notes: '' },
+            w4: { healthStatus: 'Pending', healthRef: '', healthNotes: '', wasteStatus: 'Pending', wasteRef: '', wasteNotes: '' },
+            w5: { permitNo: '', permitReceived: false, notes: '' },
+            w6: { plateRef: '', claimedBy: '', notes: '' },
+          },
+          createdAt: now,
+          updatedAt: now,
+          history: [],
+        };
+        addHistory(app, 1, 'Forwarded to Window 2', `${checks.length} requirement(s) checked; QR slip issued.`);
+        state.applications.unshift(app);
+        saveApps();
+        toast(`Created ${app.code} & forwarded to Window 2`, 'success');
+        printSlip(app);
+        render();
+      });
+    }
+
+    function renderStandardWindow(winId) {
+      const root = document.getElementById('app');
+      const w = getWin(winId);
+      const t = WINDOW_THEMES[winId];
+      const q = queueForWindow(winId);
+      const incoming = q.filter((a) => a.handoffStatus === 'PendingReceive');
+      const active = q.filter((a) => a.handoffStatus !== 'PendingReceive');
+      const sel = active.find((a) => a.code === state.selectedCode) || active[0] || null;
+      if (sel) state.selectedCode = sel.code;
+
+      root.innerHTML = `
+        ${renderStationHeader(w.title, 'Receive incoming slips before processing and forwarding.', `${w.label} • ${w.role}`, `${t.soft} ${t.text} border ${t.border}`)}
+        <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <section class="lg:col-span-4 space-y-4">
+            <div class="bg-white rounded-2xl border border-amber-200 p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-amber-800">Incoming / In-Transit</h2>
+                <span class="text-xs font-bold text-amber-700">${incoming.length}</span>
+              </div>
+              ${incoming.length === 0 ? `<p class="text-xs text-slate-400">No incoming records.</p>` : incoming.map((a) => `
+                <div class="rounded-xl border border-amber-200 bg-amber-50/50 p-3 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0">
+                    <p class="font-mono font-bold text-slate-900">${esc(a.code)}</p>
+                    <p class="text-slate-600 truncate">${esc(a.applicantName)}</p>
+                  </div>
+                  <button type="button" data-receive="${esc(a.code)}" class="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer shrink-0">
+                    Receive
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-700">Active Queue</h2>
+                <span class="text-xs font-bold text-slate-600">${active.length}</span>
+              </div>
+              ${active.length === 0 ? `<p class="text-xs text-slate-400">No active records.</p>` : active.map((a) => `
+                <button type="button" data-select="${esc(a.code)}" class="w-full text-left rounded-xl border p-3 text-xs transition cursor-pointer ${sel && sel.code === a.code ? `${t.soft} ${t.border} ring-1 ring-slate-300` : 'border-slate-200 hover:bg-slate-50'}">
+                  <p class="font-mono font-bold text-slate-900">${esc(a.code)}</p>
+                  <p class="text-slate-600 truncate">${esc(a.applicantName)} • ${esc(a.franchiseNo)}</p>
+                </button>
+              `).join('')}
+            </div>
+          </section>
+
+          <section class="lg:col-span-8 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            ${!sel ? `<p class="text-sm text-slate-500">Select an active record from the queue to process.</p>` : `
+              <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <p class="font-mono text-xs font-bold text-slate-500">${esc(sel.code)}</p>
+                  <h2 class="text-lg font-bold text-slate-900">${esc(sel.applicantName)}</h2>
+                  <p class="text-xs text-slate-500">Franchise ${esc(sel.franchiseNo)}</p>
+                </div>
+                ${renderReceivedStampHtml(sel, `Received by ${w.label}`)}
+              </div>
+              ${renderReadOnlyRecordHtml(sel)}
+              ${renderWindowActionForm(winId, sel)}
+            `}
+          </section>
+        </main>
+      `;
+
+      document.getElementById('btn-logout').addEventListener('click', () => enterRole(null));
+      root.querySelectorAll('[data-receive]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const app = state.applications.find((a) => a.code === b.getAttribute('data-receive'));
+          if (!app) return;
+          app.handoffStatus = 'Received';
+          app.receivedAt = new Date().toISOString();
+          app.receivedBy = w.label;
+          addHistory(app, winId, `Received at ${w.label}`, 'Slip acknowledged.');
+          saveApps();
+          state.selectedCode = app.code;
+          toast(`Received ${app.code} at ${w.label}`, 'success');
+          render();
+        });
+      });
+      root.querySelectorAll('[data-select]').forEach((b) => {
+        b.addEventListener('click', () => { state.selectedCode = b.getAttribute('data-select'); render(); });
+      });
+
+      bindWindowActionForm(winId, sel);
+    }
+
+    function renderWindowActionForm(winId, app) {
+      if (winId === 2) {
+        const d = app.stepData?.w2 || {};
+        return `
+          <form id="win-action-form" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label class="block text-xs font-semibold text-slate-700 mb-1">O.R. Number *</label><input id="w2-or" required value="${esc(d.orNo || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"/></div>
+              <div><label class="block text-xs font-semibold text-slate-700 mb-1">Amount Paid (₱) *</label><input id="w2-amt" required value="${esc(d.amount || '850.00')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"/></div>
+            </div>
+            <label class="flex items-center gap-2 text-xs font-medium text-slate-700"><input id="w2-cert" type="checkbox" ${d.certPrinted ? 'checked' : ''}/> Certification Printed</label>
+            <textarea id="w2-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(d.notes || '')}</textarea>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold cursor-pointer">Save Payment &amp; Forward to Window 3</button>
+          </form>
+        `;
+      }
+      if (winId === 3) {
+        const d = app.stepData?.w3 || {};
+        const allDone = Boolean(d.photoTaken && d.detailsVerified && d.idIssued);
+        return `
+          <form id="win-action-form" class="space-y-3">
+            <div><label class="block text-xs font-semibold text-slate-700 mb-1">ID Control Number *</label><input id="w3-id" required value="${esc(d.idNo || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"/></div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <label class="flex items-center gap-2 rounded-xl border border-slate-200 p-2.5 cursor-pointer"><input id="w3-photo" type="checkbox" ${d.photoTaken ? 'checked' : ''}/> Photo Taken</label>
+              <label class="flex items-center gap-2 rounded-xl border border-slate-200 p-2.5 cursor-pointer"><input id="w3-verify" type="checkbox" ${d.detailsVerified ? 'checked' : ''}/> ID Details Verified</label>
+              <label class="flex items-center gap-2 rounded-xl border border-slate-200 p-2.5 cursor-pointer"><input id="w3-issued" type="checkbox" ${d.idIssued ? 'checked' : ''}/> ID Printed / Issued</label>
+            </div>
+            <textarea id="w3-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(d.notes || '')}</textarea>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="w3-draft-btn" class="px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer">Save ID Progress (Draft)</button>
+              <button type="submit" id="w3-submit-btn" ${allDone ? '' : 'disabled'} class="px-4 py-2.5 rounded-xl text-white text-sm font-semibold ${allDone ? 'bg-violet-700 hover:bg-violet-800 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'}">Complete ID &amp; Forward to Window 4</button>
+            </div>
+          </form>
+        `;
+      }
+      if (winId === 5) {
+        const d = app.stepData?.w5 || {};
+        return `
+          <form id="win-action-form" class="space-y-3">
+            <div><label class="block text-xs font-semibold text-slate-700 mb-1">Mayor's Permit No. *</label><input id="w5-permit" required value="${esc(d.permitNo || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"/></div>
+            <textarea id="w5-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(d.notes || '')}</textarea>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold cursor-pointer">Confirm Permit &amp; Forward to Window 6</button>
+          </form>
+        `;
+      }
+      if (winId === 6) {
+        const d = app.stepData?.w6 || {};
+        return `
+          <form id="win-action-form" class="space-y-3">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div><label class="block text-xs font-semibold text-slate-700 mb-1">Plate / Sticker Ref *</label><input id="w6-plate" required value="${esc(d.plateRef || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"/></div>
+              <div><label class="block text-xs font-semibold text-slate-700 mb-1">Claimed By *</label><input id="w6-by" required value="${esc(d.claimedBy || 'Owner')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"/></div>
+            </div>
+            <textarea id="w6-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(d.notes || '')}</textarea>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-sm font-semibold cursor-pointer">Release Plates/Stickers &amp; Complete Renewal</button>
+          </form>
+        `;
+      }
+      return '';
+    }
+
+    function bindWindowActionForm(winId, app) {
+      const form = document.getElementById('win-action-form');
+      if (!form || !app) return;
+
+      if (winId === 3) {
+        const syncGate = () => {
+          const ok = document.getElementById('w3-photo').checked && document.getElementById('w3-verify').checked && document.getElementById('w3-issued').checked;
+          const btn = document.getElementById('w3-submit-btn');
+          if (!btn) return;
+          btn.disabled = !ok;
+          btn.className = `px-4 py-2.5 rounded-xl text-white text-sm font-semibold ${ok ? 'bg-violet-700 hover:bg-violet-800 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'}`;
+        };
+        ['w3-photo', 'w3-verify', 'w3-issued'].forEach((id) => document.getElementById(id)?.addEventListener('change', syncGate));
+        document.getElementById('w3-draft-btn')?.addEventListener('click', () => {
+          app.stepData.w3 = {
+            idNo: document.getElementById('w3-id').value.trim(),
+            photoTaken: document.getElementById('w3-photo').checked,
+            detailsVerified: document.getElementById('w3-verify').checked,
+            idIssued: document.getElementById('w3-issued').checked,
+            notes: document.getElementById('w3-notes').value.trim(),
+          };
+          addHistory(app, 3, 'ID Progress Saved (Draft)', app.stepData.w3.notes || 'Partial progress saved.');
+          saveApps();
+          toast(`Saved draft for ${app.code}`, 'info');
+          render();
+        });
+      }
+
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (winId === 2) {
+          app.stepData.w2 = {
+            orNo: document.getElementById('w2-or').value.trim(),
+            amount: document.getElementById('w2-amt').value.trim(),
+            certPrinted: document.getElementById('w2-cert').checked,
+            notes: document.getElementById('w2-notes').value.trim(),
+          };
+          if (!app.completedWindows.includes(2)) app.completedWindows.push(2);
+          app.currentWindow = 3;
+          app.handoffStatus = 'PendingReceive';
+          app.receivedAt = null;
+          app.receivedBy = null;
+          addHistory(app, 2, 'Forwarded to Window 3', `O.R. #${app.stepData.w2.orNo} (₱${app.stepData.w2.amount}).`);
+        } else if (winId === 3) {
+          const photo = document.getElementById('w3-photo').checked;
+          const verify = document.getElementById('w3-verify').checked;
+          const issued = document.getElementById('w3-issued').checked;
+          if (!photo || !verify || !issued) {
+            toast('Please check all 3 ID steps before forwarding.', 'error');
+            return;
+          }
+          app.stepData.w3 = {
+            idNo: document.getElementById('w3-id').value.trim(),
+            photoTaken: photo, detailsVerified: verify, idIssued: issued,
+            notes: document.getElementById('w3-notes').value.trim(),
+          };
+          if (!app.completedWindows.includes(3)) app.completedWindows.push(3);
+          app.currentWindow = 4;
+          app.handoffStatus = 'PendingReceive';
+          app.receivedAt = null;
+          app.receivedBy = null;
+          app.w4bReceivedAt = null;
+          app.w4bReceivedBy = null;
+          addHistory(app, 3, 'Forwarded to Window 4', `ID Control #${app.stepData.w3.idNo} issued.`);
+        } else if (winId === 5) {
+          app.stepData.w5 = {
+            permitNo: document.getElementById('w5-permit').value.trim(),
+            permitReceived: true,
+            notes: document.getElementById('w5-notes').value.trim(),
+          };
+          if (!app.completedWindows.includes(5)) app.completedWindows.push(5);
+          app.currentWindow = 6;
+          app.handoffStatus = 'PendingReceive';
+          app.receivedAt = null;
+          app.receivedBy = null;
+          addHistory(app, 5, 'Forwarded to Window 6', `Mayor's Permit #${app.stepData.w5.permitNo}.`);
+        } else if (winId === 6) {
+          app.stepData.w6 = {
+            plateRef: document.getElementById('w6-plate').value.trim(),
+            claimedBy: document.getElementById('w6-by').value.trim(),
+            notes: document.getElementById('w6-notes').value.trim(),
+          };
+          if (!app.completedWindows.includes(6)) app.completedWindows.push(6);
+          app.status = 'Completed';
+          addHistory(app, 6, 'Transaction Completed', `Plates/stickers ${app.stepData.w6.plateRef} released to ${app.stepData.w6.claimedBy}.`);
+        }
+        saveApps();
+        state.selectedCode = null;
+        toast(`Updated ${app.code}`, 'success');
+        render();
+      });
+    }
+
+    function renderSubStationWorkspace(roleKey) {
+      const root = document.getElementById('app');
+      const meta = SUB_STATIONS[roleKey];
+      const t = meta.theme;
+      const isHealth = roleKey === 'w4a';
+      const q = queueForSubStation(roleKey);
+      const sel = q.active.find((a) => a.code === state.selectedCode) || q.active[0] || null;
+      if (sel) state.selectedCode = sel.code;
+
+      root.innerHTML = `
+        ${renderStationHeader(meta.title, meta.office, `${meta.label} • ${meta.role}`, `${t.soft} ${t.text} border ${t.border}`)}
+        <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <section class="lg:col-span-4 space-y-4">
+            <div class="bg-white rounded-2xl border border-amber-200 p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-amber-800">Incoming / In-Transit</h2>
+                <span class="text-xs font-bold text-amber-700">${q.incoming.length}</span>
+              </div>
+              ${q.incoming.length === 0 ? `<p class="text-xs text-slate-400">No incoming records.</p>` : q.incoming.map((a) => `
+                <div class="rounded-xl border border-amber-200 bg-amber-50/50 p-3 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0">
+                    <p class="font-mono font-bold text-slate-900">${esc(a.code)}</p>
+                    <p class="text-slate-600 truncate">${esc(a.applicantName)}</p>
+                  </div>
+                  <button type="button" data-sub-receive="${esc(a.code)}" class="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold cursor-pointer shrink-0">
+                    Receive
+                  </button>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+              <div class="flex items-center justify-between">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-700">Active Queue</h2>
+                <span class="text-xs font-bold text-slate-600">${q.active.length}</span>
+              </div>
+              ${q.active.length === 0 ? `<p class="text-xs text-slate-400">No active records.</p>` : q.active.map((a) => `
+                <button type="button" data-select="${esc(a.code)}" class="w-full text-left rounded-xl border p-3 text-xs cursor-pointer ${sel && sel.code === a.code ? `${t.soft} ${t.border} ring-1 ring-slate-300` : 'border-slate-200 hover:bg-slate-50'}">
+                  <p class="font-mono font-bold text-slate-900">${esc(a.code)}</p>
+                  <p class="text-slate-600 truncate">${esc(a.applicantName)}</p>
+                </button>
+              `).join('')}
+            </div>
+          </section>
+
+          <section class="lg:col-span-8 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            ${!sel ? `<p class="text-sm text-slate-500">Select a received record to approve.</p>` : `
+              <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <p class="font-mono text-xs font-bold text-slate-500">${esc(sel.code)}</p>
+                  <h2 class="text-lg font-bold text-slate-900">${esc(sel.applicantName)}</h2>
+                  <p class="text-xs text-slate-500">Franchise ${esc(sel.franchiseNo)}</p>
+                </div>
+                ${renderReceivedStampHtml(sel, `Received by ${meta.label}`)}
+              </div>
+              ${renderReadOnlyRecordHtml(sel)}
+              <form id="sub-form" class="space-y-3">
+                <div><label class="block text-xs font-semibold text-slate-700 mb-1">Clearance / Ref No. *</label><input id="sub-ref" required value="${esc(isHealth ? sel.stepData?.w4?.healthRef || '' : sel.stepData?.w4?.wasteRef || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"/></div>
+                <textarea id="sub-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(isHealth ? sel.stepData?.w4?.healthNotes || '' : sel.stepData?.w4?.wasteNotes || '')}</textarea>
+                <button type="submit" class="px-4 py-2.5 rounded-xl ${t.bg} text-white text-sm font-semibold cursor-pointer">
+                  Approve ${esc(meta.short)} Clearance
+                </button>
+              </form>
+            `}
+          </section>
+        </main>
+      `;
+
+      document.getElementById('btn-logout').addEventListener('click', () => enterRole(null));
+      root.querySelectorAll('[data-select]').forEach((b) => {
+        b.addEventListener('click', () => { state.selectedCode = b.getAttribute('data-select'); render(); });
+      });
+      root.querySelectorAll('[data-sub-receive]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const app = state.applications.find((a) => a.code === b.getAttribute('data-sub-receive'));
+          if (!app) return;
+          const now = new Date().toISOString();
+          if (isHealth) {
+            app.handoffStatus = 'Received';
+            app.receivedAt = now;
+            app.receivedBy = meta.label;
+          } else {
+            app.w4bReceivedAt = now;
+            app.w4bReceivedBy = meta.label;
+          }
+          addHistory(app, 4, `Received at ${meta.label}`, 'Accountability receive logged.');
+          saveApps();
+          state.selectedCode = app.code;
+          toast(`Received ${app.code} at ${meta.label}`, 'success');
+          render();
+        });
+      });
+
+      const form = document.getElementById('sub-form');
+      if (form && sel) {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const ref = document.getElementById('sub-ref').value.trim();
+          const notes = document.getElementById('sub-notes').value.trim();
+          if (!sel.stepData.w4) sel.stepData.w4 = {};
+          if (isHealth) {
+            sel.stepData.w4.healthStatus = 'Passed';
+            sel.stepData.w4.healthRef = ref;
+            sel.stepData.w4.healthNotes = notes;
+            addHistory(sel, 4, 'W4.A City Health Approved', `Ref #${ref}`);
+          } else {
+            sel.stepData.w4.wasteStatus = 'Passed';
+            sel.stepData.w4.wasteRef = ref;
+            sel.stepData.w4.wasteNotes = notes;
+            addHistory(sel, 4, 'W4.B City Environment Approved', `Ref #${ref}`);
+          }
+
+          if (sel.stepData.w4.healthStatus === 'Passed' && sel.stepData.w4.wasteStatus === 'Passed') {
+            if (!sel.completedWindows.includes(4)) sel.completedWindows.push(4);
+            sel.currentWindow = 5;
+            sel.handoffStatus = 'PendingReceive';
+            sel.receivedAt = null;
+            sel.receivedBy = null;
+            addHistory(sel, 4, 'Forwarded to Window 5', 'Both W4.A and W4.B clearances completed.');
+            toast(`${sel.code} cleared W4 and forwarded to Window 5!`, 'success');
+          } else {
+            toast(`${meta.short} approved for ${sel.code}. Waiting for partner office.`, 'success');
+          }
+          saveApps();
+          state.selectedCode = null;
+          render();
         });
       }
     }
 
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => lookupCode(queryCode));
-    } else {
-      lookupCode(queryCode);
+    function renderDbStatusBadge() {
+      const s = state.dbStatus.state;
+      const styles = {
+        connected: { dot: 'bg-emerald-500', pill: 'bg-emerald-50 text-emerald-800 border-emerald-200', label: 'DB Connected' },
+        local_only: { dot: 'bg-amber-500', pill: 'bg-amber-50 text-amber-800 border-amber-200', label: 'Local / Unauthenticated' },
+        error: { dot: 'bg-rose-500', pill: 'bg-rose-50 text-rose-800 border-rose-200', label: 'DB Error' },
+        checking: { dot: 'bg-slate-400 animate-pulse', pill: 'bg-slate-100 text-slate-700 border-slate-200', label: 'Checking DB…' },
+      }[s] || { dot: 'bg-slate-400', pill: 'bg-slate-100 text-slate-700 border-slate-200', label: 'Unknown' };
+
+      const rt = state.dbStatus.realtime === 'SUBSCRIBED' ? 'Realtime: ON' : `Realtime: ${state.dbStatus.realtime}`;
+      const syncText = state.dbStatus.lastSyncAt ? `Synced ${fmtTime(state.dbStatus.lastSyncAt)}` : 'Not synced yet';
+      const authErrLine = state.dbStatus.lastAuthError
+        ? `<p class="text-[11px] text-rose-700 mt-1 font-mono">Last Firebase Auth error: ${esc(state.dbStatus.lastAuthError)}</p>`
+        : '';
+
+      return `
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="flex items-start sm:items-center gap-3">
+            <span class="mt-1 sm:mt-0 w-2.5 h-2.5 rounded-full shrink-0 ${styles.dot}"></span>
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${styles.pill}">${styles.label}</span>
+                <span class="text-[11px] font-mono text-slate-500">${esc(rt)}</span>
+                <span class="text-[11px] text-slate-400">• ${esc(syncText)}</span>
+              </div>
+              <p class="text-xs text-slate-600 mt-1">${esc(state.dbStatus.detail)}</p>
+              ${authErrLine}
+            </div>
+          </div>
+          <button id="btn-test-db" type="button" class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+            Test &amp; Sync DB
+          </button>
+        </div>
+      `;
     }
+
+    function renderAdminDashboard() {
+      const root = document.getElementById('app');
+      const total = state.applications.length;
+      const done = state.applications.filter((a) => a.status === 'Completed').length;
+      const active = total - done;
+
+      root.innerHTML = `
+        ${renderStationHeader('Admin / Supervisor Overview', 'Live floor monitor across all windows.', 'Admin Portal', 'bg-slate-900 text-white')}
+        <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+          ${renderDbStatusBadge()}
+
+          <div class="grid grid-cols-3 gap-3">
+            <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">Total</p><p class="text-2xl font-extrabold text-slate-900">${total}</p></div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">In Progress</p><p class="text-2xl font-extrabold text-blue-700">${active}</p></div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">Completed</p><p class="text-2xl font-extrabold text-emerald-700">${done}</p></div>
+          </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px]">
+                <tr>
+                  <th class="p-3">Code</th><th class="p-3">Applicant</th><th class="p-3">Franchise</th>
+                  <th class="p-3">Window</th><th class="p-3">Status</th><th class="p-3">Updated</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${state.applications.length === 0 ? `
+                  <tr><td colspan="6" class="p-6 text-center text-slate-400">No renewal records in database yet.</td></tr>
+                ` : state.applications.map((a) => `
+                  <tr>
+                    <td class="p-3 font-mono font-bold">${esc(a.code)}</td>
+                    <td class="p-3">${esc(a.applicantName)}</td>
+                    <td class="p-3 font-mono">${esc(a.franchiseNo)}</td>
+                    <td class="p-3">W${a.currentWindow}</td>
+                    <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${a.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${esc(a.status)}</span></td>
+                    <td class="p-3 text-slate-500">${fmtTime(a.updatedAt)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 class="text-sm font-bold text-slate-900">Local Demo Station Accounts (Offline Fallback)</h2>
+                <p class="text-xs text-slate-500">Use this only for offline/local PIN fallback. For live database sync, create users in Firebase Authentication → Users.</p>
+              </div>
+              <button id="btn-clear-local" type="button" class="px-3.5 py-2 rounded-xl border border-rose-300 hover:bg-rose-50 text-xs font-semibold text-rose-700 cursor-pointer shrink-0">
+                Clear Local Cache
+              </button>
+            </div>
+            <form id="local-acct-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Station Role</label>
+                <select id="local-acct-role" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+                  <option value="w1">w1 (Window 1)</option>
+                  <option value="w2">w2 (Window 2)</option>
+                  <option value="w3">w3 (Window 3)</option>
+                  <option value="w4a">w4a (Window 4.A)</option>
+                  <option value="w4b">w4b (Window 4.B)</option>
+                  <option value="w5">w5 (Window 5)</option>
+                  <option value="w6">w6 (Window 6)</option>
+                  <option value="admin">admin (Admin)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Local PIN / Password</label>
+                <input id="local-acct-pin" type="text" required minlength="4" placeholder="e.g., 123456" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"/>
+              </div>
+              <div class="flex items-end">
+                <button type="submit" class="w-full px-4 py-2 rounded-xl bg-royal-700 hover:bg-royal-800 text-white text-sm font-semibold cursor-pointer">
+                  Save Local PIN
+                </button>
+              </div>
+            </form>
+          </section>
+        </main>
+      `;
+
+      document.getElementById('btn-logout').addEventListener('click', () => enterRole(null));
+      document.getElementById('btn-clear-local')?.addEventListener('click', () => {
+        localStorage.removeItem(STORAGE_KEYS.APPS);
+        state.applications = [];
+        toast('Cleared local application cache', 'info');
+        render();
+      });
+      document.getElementById('local-acct-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const roleKey = document.getElementById('local-acct-role').value;
+        const pin = document.getElementById('local-acct-pin').value.trim();
+        state.localAccounts[roleKey] = { email: `${roleKey}@local.app`, pin, updatedAt: new Date().toISOString() };
+        if (roleKey === 'admin') {
+          state.adminPin = pin;
+          localStorage.setItem(STORAGE_KEYS.ADMIN_PIN, pin);
+        }
+        saveLocalAccounts();
+        toast(`Saved local PIN for ${roleKey}@local.app`, 'success');
+        render();
+      });
+      document.getElementById('btn-test-db')?.addEventListener('click', async () => {
+        state.dbStatus.state = 'checking';
+        state.dbStatus.detail = 'Testing Firebase connection…';
+        render();
+        const ok = await checkFirebaseConnection();
+        if (ok) {
+          await syncFromFirebase();
+          startRealtimeSync();
+          toast('Firebase Firestore connected & synced', 'success');
+        } else {
+          toast(state.dbStatus.detail, 'info');
+        }
+        render();
+      });
+    }
+
+    function render() {
+      if (!state.activeRole) return renderLanding();
+      if (state.activeRole === 'admin') return renderAdminDashboard();
+      if (state.activeRole === 'w1') return renderWindow1();
+      if (state.activeRole === 'w4a' || state.activeRole === 'w4b') return renderSubStationWorkspace(state.activeRole);
+      return renderStandardWindow(Number(state.activeRole.replace('w', '')));
+    }
+
+    document.getElementById('pin-modal-close').addEventListener('click', closePinModal);
+    document.getElementById('pin-cancel-btn').addEventListener('click', closePinModal);
+    document.getElementById('pin-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const entered = document.getElementById('pin-input').value.trim();
+      const username = (document.getElementById('login-username')?.value || state.pendingLoginRole || '').trim().toLowerCase();
+      const role = state.pendingLoginRole;
+      const errEl = document.getElementById('pin-error');
+      const authDetail = document.getElementById('pin-auth-detail');
+      const btn = document.getElementById('login-submit-btn');
+      let firebaseAuthError = '';
+
+      if (fbAuth && username && entered) {
+        if (btn) btn.disabled = true;
+        try {
+          const email = username.includes('@') ? username : `${username}@local.app`;
+          await fbAuth.signInWithEmailAndPassword(email, entered);
+          state.dbStatus.lastAuthError = null;
+          await syncFromFirebase();
+          startRealtimeSync();
+          if (btn) btn.disabled = false;
+          closePinModal();
+          enterRole(role);
+          toast(`Signed in as ${username} (Firebase Live)`, 'success');
+          return;
+        } catch (err) {
+          firebaseAuthError = err?.message || 'Firebase sign-in rejected credentials.';
+          state.dbStatus.lastAuthError = firebaseAuthError;
+        }
+        if (btn) btn.disabled = false;
+      }
+
+      let ok = false;
+      if (role === 'admin') {
+        ok = entered === getExpectedPinForRole('admin');
+      } else if (role === 'w4a' || role === 'w4b') {
+        ok = entered === getExpectedPinForRole(role);
+      } else {
+        ok = entered === getExpectedPinForRole(`w${Number(role.replace('w', ''))}`);
+      }
+
+      if (!ok) {
+        errEl.classList.remove('hidden');
+        if (authDetail && firebaseAuthError) {
+          authDetail.textContent = `Firebase Auth: ${firebaseAuthError}`;
+          authDetail.classList.remove('hidden');
+        }
+        return;
+      }
+      closePinModal();
+      await checkFirebaseConnection();
+      enterRole(role);
+      if (firebaseAuthError) {
+        toast(`Entered ${role.toUpperCase()} in Local Mode (${firebaseAuthError})`, 'info');
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      await checkFirebaseConnection();
+      enterRole(null);
+    });
   </script>
 </body>
 </html>
