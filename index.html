@@ -1150,12 +1150,13 @@
         const hist = Array.isArray(a.history) && a.history.length > 0 ? a.history : [
           { windowId: a.currentWindow || 1, action: a.status || 'In Progress', note: '', timestamp: a.updatedAt || a.createdAt },
         ];
-        hist.forEach((h) => {
+        hist.forEach((h, historyIdx) => {
           const wId = Number(h.windowId) || a.currentWindow || 1;
           const wMeta = getWin(wId);
           rows.push({
             timestamp: h.timestamp || a.updatedAt || a.createdAt || '',
             code: a.code || '',
+            historyIdx,
             applicantName: a.applicantName || '',
             franchiseNo: a.franchiseNo || '',
             windowLabel: `${wMeta.label} (${wMeta.short})`,
@@ -1313,11 +1314,12 @@
                 <tr>
                   <th class="p-3">Code</th><th class="p-3">Applicant</th><th class="p-3">Franchise</th>
                   <th class="p-3">Window</th><th class="p-3">Status</th><th class="p-3">Updated</th>
+                  <th class="p-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
                 ${state.applications.length === 0 ? `
-                  <tr><td colspan="6" class="p-6 text-center text-slate-400">No renewal records in database yet.</td></tr>
+                  <tr><td colspan="7" class="p-6 text-center text-slate-400">No renewal records in database yet.</td></tr>
                 ` : state.applications.map((a) => `
                   <tr>
                     <td class="p-3 font-mono font-bold">${esc(a.code)}</td>
@@ -1326,6 +1328,12 @@
                     <td class="p-3">W${a.currentWindow}</td>
                     <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${a.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${esc(a.status)}</span></td>
                     <td class="p-3 text-slate-500">${fmtTime(a.updatedAt)}</td>
+                    <td class="p-3 text-right whitespace-nowrap">
+                      <button type="button" data-delete-app="${esc(a.code)}" data-confirm="0"
+                        class="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer">
+                        Delete
+                      </button>
+                    </td>
                   </tr>
                 `).join('')}
               </tbody>
@@ -1357,11 +1365,12 @@
                     <th class="p-3">Action / Event</th>
                     <th class="p-3">Remarks / Ref</th>
                     <th class="p-3">Status</th>
+                    <th class="p-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody id="tx-tbody" class="divide-y divide-slate-100">
                   ${txRows.length === 0 ? `
-                    <tr><td colspan="8" class="p-6 text-center text-slate-400">No transaction history recorded yet.</td></tr>
+                    <tr><td colspan="9" class="p-6 text-center text-slate-400">No transaction history recorded yet.</td></tr>
                   ` : txRows.map((r) => `
                     <tr class="tx-row">
                       <td class="p-3 text-slate-500 whitespace-nowrap">${fmtTime(r.timestamp)}</td>
@@ -1372,6 +1381,12 @@
                       <td class="p-3 font-medium text-slate-800">${esc(r.action)}</td>
                       <td class="p-3 text-slate-500">${esc(r.note || '—')}</td>
                       <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${r.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${esc(r.status)}</span></td>
+                      <td class="p-3 text-right whitespace-nowrap">
+                        <button type="button" data-del-tx="${esc(r.code)}" data-del-idx="${r.historyIdx}"
+                          class="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer">
+                          Delete
+                        </button>
+                      </td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -1384,10 +1399,72 @@
       document.getElementById('btn-logout').addEventListener('click', () => enterRole(null));
       document.getElementById('btn-export-excel')?.addEventListener('click', exportTransactionsToExcel);
       document.getElementById('btn-export-excel-2')?.addEventListener('click', exportTransactionsToExcel);
+      root.querySelectorAll('[data-delete-app]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const code = btn.getAttribute('data-delete-app');
+          if (!code) return;
+          if (btn.getAttribute('data-confirm') !== '1') {
+            btn.setAttribute('data-confirm', '1');
+            btn.textContent = 'Confirm?';
+            btn.className = 'px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold cursor-pointer';
+            setTimeout(() => {
+              if (document.body.contains(btn) && btn.getAttribute('data-confirm') === '1') {
+                btn.setAttribute('data-confirm', '0');
+                btn.textContent = 'Delete';
+                btn.className = 'px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer';
+              }
+            }, 4000);
+            return;
+          }
+          btn.disabled = true;
+          btn.textContent = 'Deleting…';
+          try {
+            if (fbDb && fbAuth?.currentUser) {
+              await fbDb.collection('applications').doc(code).delete();
+            }
+            state.applications = state.applications.filter((a) => a.code !== code);
+            localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+            toast(`Deleted ${code} permanently`, 'success');
+            render();
+          } catch (err) {
+            btn.disabled = false;
+            btn.setAttribute('data-confirm', '0');
+            btn.textContent = 'Delete';
+            toast(`Delete failed: ${err?.message || 'Check Firestore Rules for admin delete.'}`, 'error');
+          }
+        });
+      });
       document.getElementById('tx-search')?.addEventListener('input', (e) => {
         const q = e.target.value.trim().toLowerCase();
         document.querySelectorAll('.tx-row').forEach((tr) => {
           tr.classList.toggle('hidden', q && !tr.textContent.toLowerCase().includes(q));
+        });
+      });
+
+      root.querySelectorAll('[data-del-tx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const code = btn.getAttribute('data-del-tx');
+          const idx = Number(btn.getAttribute('data-del-idx'));
+          const app = state.applications.find((a) => a.code === code);
+          if (!app || !Array.isArray(app.history)) return;
+          if (btn.getAttribute('data-confirm') !== '1') {
+            btn.setAttribute('data-confirm', '1');
+            btn.textContent = 'Confirm?';
+            btn.className = 'px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold cursor-pointer';
+            setTimeout(() => {
+              if (btn.isConnected && btn.getAttribute('data-confirm') === '1') {
+                btn.removeAttribute('data-confirm');
+                btn.textContent = 'Delete';
+                btn.className = 'px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer';
+              }
+            }, 3500);
+            return;
+          }
+          app.history.splice(idx, 1);
+          app.updatedAt = new Date().toISOString();
+          saveApps();
+          toast(`Removed history event from ${code}`, 'info');
+          render();
         });
       });
     }
