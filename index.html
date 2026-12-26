@@ -434,7 +434,7 @@
         badge.className = 'inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-slate-900 text-white';
         title.textContent = 'Admin Portal Login';
         sub.textContent = 'Full overview, floor monitor, settings & backup controls.';
-        hint.textContent = 'Firebase account: admin@local.app';
+        hint.textContent = 'Firebase account: admin@todatracker2027.com';
       } else {
         const meta = getStationMeta(roleKey);
         const t = meta.theme;
@@ -442,7 +442,7 @@
         badge.className = `inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider ${t.soft} ${t.text} border ${t.border}`;
         title.textContent = meta.title;
         sub.textContent = 'Locks screen strictly to this assigned station workspace.';
-        hint.textContent = `Firebase account: ${roleKey}@local.app`;
+        hint.textContent = `Firebase account: ${roleKey}@todatracker2027.com`;
       }
 
       modal.classList.remove('hidden');
@@ -1232,13 +1232,13 @@
         e.preventDefault();
         const roleKey = document.getElementById('local-acct-role').value;
         const pin = document.getElementById('local-acct-pin').value.trim();
-        state.localAccounts[roleKey] = { email: `${roleKey}@local.app`, pin, updatedAt: new Date().toISOString() };
+        state.localAccounts[roleKey] = { email: `${roleKey}@todatracker2027.com`, pin, updatedAt: new Date().toISOString() };
         if (roleKey === 'admin') {
           state.adminPin = pin;
           localStorage.setItem(STORAGE_KEYS.ADMIN_PIN, pin);
         }
         saveLocalAccounts();
-        toast(`Saved local PIN for ${roleKey}@local.app`, 'success');
+        toast(`Saved local PIN for ${roleKey}@todatracker2027.com`, 'success');
         render();
       });
       document.getElementById('btn-test-db')?.addEventListener('click', async () => {
@@ -1280,7 +1280,7 @@
       if (fbAuth && username && entered) {
         if (btn) btn.disabled = true;
         try {
-          const email = username.includes('@') ? username : `${username}@local.app`;
+          const email = username.includes('@') ? username : `${username}@todatracker2027.com`;
           await fbAuth.signInWithEmailAndPassword(email, entered);
           state.dbStatus.lastAuthError = null;
           await syncFromFirebase();
