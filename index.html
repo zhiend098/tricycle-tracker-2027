@@ -1134,9 +1134,151 @@
               ${authErrLine}
             </div>
           </div>
-          <button id="btn-test-db" type="button" class="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
-            Test &amp; Sync DB
+          <button id="btn-export-excel" type="button" class="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer shrink-0 shadow-xs">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V4"/>
+            </svg>
+            Export to Excel (.csv)
           </button>
+        </div>
+      `;
+    }
+
+    function buildTransactionRows() {
+      const rows = [];
+      state.applications.forEach((a) => {
+        const hist = Array.isArray(a.history) && a.history.length > 0 ? a.history : [
+          { windowId: a.currentWindow || 1, action: a.status || 'In Progress', note: '', timestamp: a.updatedAt || a.createdAt },
+        ];
+        hist.forEach((h) => {
+          const wId = Number(h.windowId) || a.currentWindow || 1;
+          const wMeta = getWin(wId);
+          rows.push({
+            timestamp: h.timestamp || a.updatedAt || a.createdAt || '',
+            code: a.code || '',
+            applicantName: a.applicantName || '',
+            franchiseNo: a.franchiseNo || '',
+            windowLabel: `${wMeta.label} (${wMeta.short})`,
+            action: h.action || '',
+            note: h.note || '',
+            status: a.status || 'In Progress',
+          });
+        });
+      });
+      return rows.sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)));
+    }
+
+    function exportTransactionsToExcel() {
+      const rows = buildTransactionRows();
+      if (rows.length === 0) {
+        toast('No transaction history to export yet.', 'info');
+        return;
+      }
+      const headers = ['Timestamp', 'Tracking Code', 'Applicant Name', 'Franchise No', 'Window / Office', 'Action / Event', 'Remarks / Ref No', 'Application Status'];
+      const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = [
+        headers.map(csvEscape).join(','),
+        ...rows.map((r) => [
+          fmtTime(r.timestamp),
+          r.code,
+          r.applicantName,
+          r.franchiseNo,
+          r.windowLabel,
+          r.action,
+          r.note,
+          r.status,
+        ].map(csvEscape).join(',')),
+      ];
+      // Add UTF-8 BOM so Microsoft Excel opens peso signs & special chars cleanly
+      const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tricycle-renewal-transactions-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast(`Exported ${rows.length} transaction row(s) to Excel (.csv)`, 'success');
+    }
+
+    function renderAdminAnalytics(total, active, done) {
+      const pctDone = total > 0 ? Math.round((done / total) * 100) : 0;
+      const pctActive = total > 0 ? 100 - pctDone : 0;
+      const radius = 38;
+      const circ = 2 * Math.PI * radius;
+      const doneDash = (pctDone / 100) * circ;
+      const activeDash = (pctActive / 100) * circ;
+
+      const winCounts = [1, 2, 3, 4, 5, 6].map((id) => ({
+        id,
+        short: `W${id}`,
+        count: state.applications.filter((a) => a.status !== 'Completed' && Number(a.currentWindow) === id).length,
+      }));
+      const maxWin = Math.max(1, ...winCounts.map((w) => w.count));
+
+      const barColors = {
+        1: 'bg-blue-600',
+        2: 'bg-indigo-600',
+        3: 'bg-violet-600',
+        4: 'bg-emerald-600',
+        5: 'bg-amber-500',
+        6: 'bg-cyan-600',
+      };
+
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- Donut Chart: Overall Status -->
+          <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 flex items-center gap-5">
+            <div class="relative w-28 h-28 shrink-0">
+              <svg viewBox="0 0 100 100" class="w-full h-full -rotate-90">
+                <circle cx="50" cy="50" r="${radius}" fill="none" stroke="#e2e8f0" stroke-width="12" />
+                ${total > 0 ? `
+                  <circle cx="50" cy="50" r="${radius}" fill="none" stroke="#1d4ed8" stroke-width="12"
+                    stroke-dasharray="${activeDash} ${circ}" stroke-dashoffset="0" stroke-linecap="butt" />
+                  <circle cx="50" cy="50" r="${radius}" fill="none" stroke="#059669" stroke-width="12"
+                    stroke-dasharray="${doneDash} ${circ}" stroke-dashoffset="-${activeDash}" stroke-linecap="butt" />
+                ` : ''}
+              </svg>
+              <div class="absolute inset-0 flex flex-col items-center justify-center">
+                <span class="text-xl font-extrabold text-slate-900 leading-none">${total}</span>
+                <span class="text-[10px] font-semibold text-slate-500 uppercase mt-0.5">Applied</span>
+              </div>
+            </div>
+            <div class="space-y-2.5 flex-1 text-xs">
+              <h2 class="text-sm font-bold text-slate-900">Renewal Status</h2>
+              <div class="flex items-center justify-between gap-2">
+                <span class="flex items-center gap-2 text-slate-600"><span class="w-2.5 h-2.5 rounded-full bg-blue-700"></span>In Progress</span>
+                <span class="font-bold text-slate-900">${active} <span class="text-slate-400 font-normal">(${pctActive}%)</span></span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="flex items-center gap-2 text-slate-600"><span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>Completed</span>
+                <span class="font-bold text-slate-900">${done} <span class="text-slate-400 font-normal">(${pctDone}%)</span></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bar Chart: Active Applications by Window -->
+          <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold text-slate-900">Active Queue by Window</h2>
+              <span class="text-[11px] text-slate-500">Live count (excluding completed)</span>
+            </div>
+            <div class="grid grid-cols-6 gap-2 items-end h-28 pt-2">
+              ${winCounts.map((w) => {
+                const hPct = Math.round((w.count / maxWin) * 100);
+                return `
+                  <div class="flex flex-col items-center justify-end h-full gap-1.5">
+                    <span class="text-[11px] font-bold text-slate-700">${w.count}</span>
+                    <div class="w-full max-w-[36px] flex-1 flex items-end bg-slate-100 rounded-lg overflow-hidden">
+                      <div class="w-full ${barColors[w.id]} rounded-t-lg transition-all duration-300" style="height:${w.count > 0 ? Math.max(hPct, 10) : 0}%"></div>
+                    </div>
+                    <span class="text-[10px] font-bold text-slate-500 uppercase">${w.short}</span>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
         </div>
       `;
     }
@@ -1146,19 +1288,26 @@
       const total = state.applications.length;
       const done = state.applications.filter((a) => a.status === 'Completed').length;
       const active = total - done;
+      const txRows = buildTransactionRows();
 
       root.innerHTML = `
-        ${renderStationHeader('Admin / Supervisor Overview', 'Live floor monitor across all windows.', 'Admin Portal', 'bg-slate-900 text-white')}
+        ${renderStationHeader('Admin / Supervisor Overview', 'Live floor monitor, analytics & full transaction history.', 'Admin Portal', 'bg-slate-900 text-white')}
         <main class="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
           ${renderDbStatusBadge()}
 
           <div class="grid grid-cols-3 gap-3">
-            <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">Total</p><p class="text-2xl font-extrabold text-slate-900">${total}</p></div>
+            <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">Total Applied</p><p class="text-2xl font-extrabold text-slate-900">${total}</p></div>
             <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">In Progress</p><p class="text-2xl font-extrabold text-blue-700">${active}</p></div>
             <div class="bg-white rounded-2xl border border-slate-200 p-4"><p class="text-xs text-slate-500">Completed</p><p class="text-2xl font-extrabold text-emerald-700">${done}</p></div>
           </div>
 
+          ${renderAdminAnalytics(total, active, done)}
+
           <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+            <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+              <h2 class="text-sm font-bold text-slate-900">Active Applications Summary</h2>
+              <span class="text-xs text-slate-500">${total} record(s)</span>
+            </div>
             <table class="w-full text-left text-xs">
               <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px]">
                 <tr>
@@ -1183,77 +1332,63 @@
             </table>
           </div>
 
-          <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <section class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div class="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 class="text-sm font-bold text-slate-900">Local Demo Station Accounts (Offline Fallback)</h2>
-                <p class="text-xs text-slate-500">Use this only for offline/local PIN fallback. For live database sync, create users in Firebase Authentication → Users.</p>
+                <h2 class="text-sm font-bold text-slate-900">All Transaction History</h2>
+                <p class="text-xs text-slate-500">Complete audit log across every window, office, and handoff (${txRows.length} event(s)).</p>
               </div>
-              <button id="btn-clear-local" type="button" class="px-3.5 py-2 rounded-xl border border-rose-300 hover:bg-rose-50 text-xs font-semibold text-rose-700 cursor-pointer shrink-0">
-                Clear Local Cache
-              </button>
-            </div>
-            <form id="local-acct-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Station Role</label>
-                <select id="local-acct-role" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
-                  <option value="w1">w1 (Window 1)</option>
-                  <option value="w2">w2 (Window 2)</option>
-                  <option value="w3">w3 (Window 3)</option>
-                  <option value="w4a">w4a (Window 4.A)</option>
-                  <option value="w4b">w4b (Window 4.B)</option>
-                  <option value="w5">w5 (Window 5)</option>
-                  <option value="w6">w6 (Window 6)</option>
-                  <option value="admin">admin (Admin)</option>
-                </select>
-              </div>
-              <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Local PIN / Password</label>
-                <input id="local-acct-pin" type="text" required minlength="4" placeholder="e.g., 123456" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"/>
-              </div>
-              <div class="flex items-end">
-                <button type="submit" class="w-full px-4 py-2 rounded-xl bg-royal-700 hover:bg-royal-800 text-white text-sm font-semibold cursor-pointer">
-                  Save Local PIN
+              <div class="flex flex-wrap gap-2">
+                <input id="tx-search" type="text" placeholder="Search code, name, window..." class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-royal-600"/>
+                <button id="btn-export-excel-2" type="button" class="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer">
+                  Export Excel
                 </button>
               </div>
-            </form>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px]">
+                  <tr>
+                    <th class="p-3">Timestamp</th>
+                    <th class="p-3">Tracking Code</th>
+                    <th class="p-3">Applicant Name</th>
+                    <th class="p-3">Franchise No.</th>
+                    <th class="p-3">Window / Office</th>
+                    <th class="p-3">Action / Event</th>
+                    <th class="p-3">Remarks / Ref</th>
+                    <th class="p-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="tx-tbody" class="divide-y divide-slate-100">
+                  ${txRows.length === 0 ? `
+                    <tr><td colspan="8" class="p-6 text-center text-slate-400">No transaction history recorded yet.</td></tr>
+                  ` : txRows.map((r) => `
+                    <tr class="tx-row">
+                      <td class="p-3 text-slate-500 whitespace-nowrap">${fmtTime(r.timestamp)}</td>
+                      <td class="p-3 font-mono font-bold text-slate-900 whitespace-nowrap">${esc(r.code)}</td>
+                      <td class="p-3">${esc(r.applicantName)}</td>
+                      <td class="p-3 font-mono">${esc(r.franchiseNo)}</td>
+                      <td class="p-3 whitespace-nowrap">${esc(r.windowLabel)}</td>
+                      <td class="p-3 font-medium text-slate-800">${esc(r.action)}</td>
+                      <td class="p-3 text-slate-500">${esc(r.note || '—')}</td>
+                      <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${r.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${esc(r.status)}</span></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
           </section>
         </main>
       `;
 
       document.getElementById('btn-logout').addEventListener('click', () => enterRole(null));
-      document.getElementById('btn-clear-local')?.addEventListener('click', () => {
-        localStorage.removeItem(STORAGE_KEYS.APPS);
-        state.applications = [];
-        toast('Cleared local application cache', 'info');
-        render();
-      });
-      document.getElementById('local-acct-form')?.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const roleKey = document.getElementById('local-acct-role').value;
-        const pin = document.getElementById('local-acct-pin').value.trim();
-        state.localAccounts[roleKey] = { email: `${roleKey}@todatracker2027.com`, pin, updatedAt: new Date().toISOString() };
-        if (roleKey === 'admin') {
-          state.adminPin = pin;
-          localStorage.setItem(STORAGE_KEYS.ADMIN_PIN, pin);
-        }
-        saveLocalAccounts();
-        toast(`Saved local PIN for ${roleKey}@todatracker2027.com`, 'success');
-        render();
-      });
-      document.getElementById('btn-test-db')?.addEventListener('click', async () => {
-        state.dbStatus.state = 'checking';
-        state.dbStatus.detail = 'Testing Firebase connection…';
-        render();
-        const ok = await checkFirebaseConnection();
-        if (ok) {
-          await syncFromFirebase();
-          startRealtimeSync();
-          toast('Firebase Firestore connected & synced', 'success');
-        } else {
-          toast(state.dbStatus.detail, 'info');
-        }
-        render();
+      document.getElementById('btn-export-excel')?.addEventListener('click', exportTransactionsToExcel);
+      document.getElementById('btn-export-excel-2')?.addEventListener('click', exportTransactionsToExcel);
+      document.getElementById('tx-search')?.addEventListener('input', (e) => {
+        const q = e.target.value.trim().toLowerCase();
+        document.querySelectorAll('.tx-row').forEach((tr) => {
+          tr.classList.toggle('hidden', q && !tr.textContent.toLowerCase().includes(q));
+        });
       });
     }
 
