@@ -294,6 +294,15 @@
         const snap = await fbDb.collection('applications').orderBy('createdAt', 'desc').get();
         state.applications = snap.docs.map((doc) => ({ code: doc.id, ...doc.data() }));
         localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+        try {
+          const cfgSnap = await fbDb.collection('settings').doc('checklist').get();
+          if (cfgSnap.exists && Array.isArray(cfgSnap.data()?.items) && cfgSnap.data().items.length > 0) {
+            state.checklist = cfgSnap.data().items.map((x) => String(x)).filter(Boolean);
+            localStorage.setItem(STORAGE_KEYS.CHECKLIST, JSON.stringify(state.checklist));
+          }
+        } catch {
+          /* keep local checklist if settings doc is restricted */
+        }
         state.dbStatus = {
           state: 'connected',
           detail: `Connected (${fbAuth.currentUser.email})`,
@@ -305,6 +314,18 @@
       } catch (err) {
         state.dbStatus.state = 'error';
         state.dbStatus.detail = err?.message || 'Firestore sync failed';
+      }
+    }
+
+    function saveChecklist() {
+      const cleaned = state.checklist.map((s) => String(s || '').trim()).filter(Boolean);
+      state.checklist = cleaned.length > 0 ? cleaned : [...DEFAULT_CHECKLIST];
+      localStorage.setItem(STORAGE_KEYS.CHECKLIST, JSON.stringify(state.checklist));
+      if (fbDb && fbAuth?.currentUser) {
+        fbDb.collection('settings').doc('checklist').set(
+          { items: state.checklist, updatedAt: new Date().toISOString() },
+          { merge: true }
+        ).catch(() => { /* keep local copy */ });
       }
     }
 
@@ -1305,6 +1326,51 @@
 
           ${renderAdminAnalytics(total, active, done)}
 
+          <!-- Admin: Window 1 Requirements Checklist Manager -->
+          <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 class="text-sm font-bold text-slate-900">Window 1 Requirements Checklist</h2>
+                <p class="text-xs text-slate-500">Add, edit, or delete the checklist items shown to staff at Window 1.</p>
+              </div>
+              <button id="btn-reset-checklist" type="button"
+                class="px-3 py-1.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer self-start sm:self-auto">
+                Reset Defaults
+              </button>
+            </div>
+
+            <form id="checklist-add-form" class="flex flex-col sm:flex-row gap-2">
+              <input id="checklist-new-input" type="text" required placeholder="Add new requirement (e.g., TFRB Endorsement)"
+                class="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-royal-600" />
+              <button type="submit"
+                class="px-4 py-2 rounded-xl bg-royal-700 hover:bg-royal-800 text-white text-sm font-semibold cursor-pointer shrink-0">
+                + Add Item
+              </button>
+            </form>
+
+            <div id="checklist-items-list" class="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+              ${state.checklist.map((item, idx) => `
+                <div class="p-3 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2" data-chk-row="${idx}">
+                  <div class="flex items-center gap-2.5 flex-1 min-w-0">
+                    <span class="w-6 h-6 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-bold flex items-center justify-center shrink-0">${idx + 1}</span>
+                    <input type="text" data-chk-input="${idx}" value="${esc(item)}"
+                      class="flex-1 min-w-0 rounded-lg border border-slate-200 focus:border-royal-600 px-2.5 py-1.5 text-xs sm:text-sm font-medium text-slate-800 focus:outline-none" />
+                  </div>
+                  <div class="flex items-center gap-1.5 justify-end shrink-0">
+                    <button type="button" data-chk-save="${idx}"
+                      class="px-2.5 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer">
+                      Save
+                    </button>
+                    <button type="button" data-chk-del="${idx}" data-confirm="0"
+                      class="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer">
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
           <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
             <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1405,6 +1471,73 @@
         state.showTransactionHistory = !state.showTransactionHistory;
         render();
       });
+
+      document.getElementById('checklist-add-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const inp = document.getElementById('checklist-new-input');
+        const val = (inp?.value || '').trim();
+        if (!val) return;
+        if (state.checklist.some((x) => x.toLowerCase() === val.toLowerCase())) {
+          toast('That requirement is already in the checklist.', 'info');
+          return;
+        }
+        state.checklist.push(val);
+        saveChecklist();
+        toast(`Added "${val}" to Window 1 checklist`, 'success');
+        render();
+      });
+
+      document.getElementById('btn-reset-checklist')?.addEventListener('click', () => {
+        state.checklist = [...DEFAULT_CHECKLIST];
+        saveChecklist();
+        toast('Reset Window 1 checklist to defaults', 'info');
+        render();
+      });
+
+      root.querySelectorAll('[data-chk-save]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-chk-save'));
+          const inp = root.querySelector(`[data-chk-input="${idx}"]`);
+          const val = (inp?.value || '').trim();
+          if (!val) {
+            toast('Checklist item cannot be empty.', 'error');
+            return;
+          }
+          state.checklist[idx] = val;
+          saveChecklist();
+          toast('Updated checklist item', 'success');
+          render();
+        });
+      });
+
+      root.querySelectorAll('[data-chk-del]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-chk-del'));
+          if (state.checklist.length <= 1) {
+            toast('Keep at least 1 requirement in the checklist.', 'error');
+            return;
+          }
+          if (btn.getAttribute('data-confirm') !== '1') {
+            btn.setAttribute('data-confirm', '1');
+            btn.textContent = 'Confirm?';
+            btn.className = 'px-2.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold cursor-pointer';
+            setTimeout(() => {
+              if (document.body.contains(btn) && btn.getAttribute('data-confirm') === '1') {
+                btn.setAttribute('data-confirm', '0');
+                btn.textContent = 'Delete';
+                btn.className = 'px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer';
+              }
+            }, 4000);
+            return;
+          }
+          const removed = state.checklist[idx];
+          state.checklist.splice(idx, 1);
+          saveChecklist();
+          toast(`Deleted "${removed}" from checklist`, 'success');
+          render();
+        });
+      });
+
       root.querySelectorAll('[data-delete-app]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           const code = btn.getAttribute('data-delete-app');
