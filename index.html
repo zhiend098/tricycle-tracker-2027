@@ -33,7 +33,7 @@
       },
     };
   </script>
- <style>
+  <style>
     @page {
       size: 80mm auto;
       margin: 0;
@@ -52,14 +52,14 @@
         position: fixed !important;
         left: 0;
         top: 0;
-        width: 74mm !important; /* Safe printable width inside 80mm roll */
+        width: 74mm !important;
         margin: 0 auto !important;
         padding: 4mm 3mm !important;
         background: #fff !important;
         font-family: 'Inter', Arial, sans-serif;
         text-align: center;
       }
-     #print-qr-box canvas {
+      #print-qr-box canvas {
         display: none !important;
       }
       #print-qr-box img {
@@ -86,7 +86,7 @@
             Station Login
           </span>
           <h2 id="pin-modal-title" class="text-lg font-bold text-slate-900 mt-1.5">Station Sign In</h2>
-          <p id="pin-modal-sub" class="text-xs text-slate-500 mt-0.5">Sign in with your assigned station username &amp; password.</p>
+          <p id="pin-modal-sub" class="text-xs text-slate-500 mt-0.5">Sign in with your assigned station username & password.</p>
         </div>
         <button id="pin-modal-close" type="button" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg cursor-pointer" aria-label="Close">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -200,6 +200,11 @@
       selectedCode: null,
       showTransactionHistory: false,
       showAdminSettings: false,
+      adminFilterStatus: 'active',
+      adminSearch: '',
+      adminPageSize: 50,
+      txSearch: '',
+      txPageSize: 50,
       windows: loadWindows(),
       checklist: loadChecklist(),
       applications: loadApps(),
@@ -236,10 +241,6 @@
       }
     }
 
-    function saveLocalAccounts() {
-      localStorage.setItem(STORAGE_KEYS.LOCAL_ACCOUNTS, JSON.stringify(state.localAccounts));
-    }
-
     function getExpectedPinForRole(roleKey) {
       if (state.localAccounts?.[roleKey]?.pin) return state.localAccounts[roleKey].pin;
       if (roleKey === 'admin') return state.adminPin;
@@ -255,6 +256,39 @@
         return Array.isArray(parsed) && parsed.length > 0 ? parsed : [...DEFAULT_CHECKLIST];
       } catch {
         return [...DEFAULT_CHECKLIST];
+      }
+    }
+
+    function writeLocalAppsCache() {
+      try {
+        localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+      } catch {
+        // Fallback when localStorage hits quota on large volumes: keep active + most recent 300
+        const trimmed = state.applications
+          .filter((a) => a.status !== 'Completed')
+          .concat(state.applications.filter((a) => a.status === 'Completed').slice(0, 100))
+          .slice(0, 300);
+        try {
+          localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(trimmed));
+        } catch {
+          toast('Local cache full — export CSV and archive old completed records.', 'info');
+        }
+      }
+    }
+
+    // Single-record saver: writes ONLY the mutated document to Firestore (avoids full-collection batch writes)
+    function saveApp(app) {
+      if (!app || !app.code) return;
+      const idx = state.applications.findIndex((a) => a.code === app.code);
+      if (idx >= 0) state.applications[idx] = app;
+      else state.applications.unshift(app);
+
+      writeLocalAppsCache();
+
+      if (fbDb && fbAuth?.currentUser) {
+        fbDb.collection('applications').doc(app.code).set(app, { merge: true })
+          .then(() => { state.dbStatus.lastSyncAt = new Date().toISOString(); })
+          .catch(() => { /* keep local copy */ });
       }
     }
 
@@ -319,7 +353,7 @@
       try {
         const snap = await fbDb.collection('applications').orderBy('createdAt', 'desc').get();
         state.applications = snap.docs.map((doc) => ({ code: doc.id, ...doc.data() }));
-        localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+        writeLocalAppsCache();
         try {
           const cfgSnap = await fbDb.collection('settings').doc('checklist').get();
           if (cfgSnap.exists && Array.isArray(cfgSnap.data()?.items) && cfgSnap.data().items.length > 0) {
@@ -365,7 +399,7 @@
           state.applications = snap.docs
             .map((doc) => ({ code: doc.id, ...doc.data() }))
             .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-          localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+          writeLocalAppsCache();
           state.dbStatus.lastSyncAt = new Date().toISOString();
           state.dbStatus.realtime = 'SUBSCRIBED';
           if (typeof render === 'function') render();
@@ -388,22 +422,8 @@
       }
     }
 
-    function saveApps() {
-      localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
-      if (fbDb && fbAuth?.currentUser) {
-        const batch = fbDb.batch();
-        state.applications.forEach((a) => {
-          if (!a || !a.code) return;
-          batch.set(fbDb.collection('applications').doc(a.code), a, { merge: true });
-        });
-        batch.commit()
-          .then(() => { state.dbStatus.lastSyncAt = new Date().toISOString(); })
-          .catch(() => { /* keep local copy */ });
-      }
-    }
-
     function esc(s) {
-      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(s ?? '').replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"');
     }
 
     function fmtTime(iso) {
@@ -426,18 +446,46 @@
       return { ...w, roleKey: `w${w.id}`, theme: WINDOW_THEMES[w.id] };
     }
 
-    function nextCode() {
+    function todayPrefix() {
       const now = new Date();
       const mm = String(now.getMonth() + 1).padStart(2, '0');
       const dd = String(now.getDate()).padStart(2, '0');
-      const prefix = `TF-2027-${mm}${dd}-`;
+      return `TF-2027-${mm}${dd}`;
+    }
 
+    function nextLocalCode() {
+      const prefix = `${todayPrefix()}-`;
       const nums = state.applications
         .filter((a) => String(a.code || '').startsWith(prefix))
         .map((a) => Number(String(a.code).split('-').pop()) || 0);
-
       const max = nums.length ? Math.max(...nums) : 0;
       return `${prefix}${String(max + 1).padStart(4, '0')}`;
+    }
+
+    // Atomic daily counter via Firestore transaction so multiple W1 PCs never generate duplicate numbers
+    async function allocateNextCode() {
+      const dateKey = todayPrefix();
+      const prefix = `${dateKey}-`;
+      const localMax = state.applications
+        .filter((a) => String(a.code || '').startsWith(prefix))
+        .reduce((m, a) => Math.max(m, Number(String(a.code).split('-').pop()) || 0), 0);
+
+      if (fbDb && fbAuth?.currentUser) {
+        try {
+          const counterRef = fbDb.collection('counters').doc(dateKey);
+          const nextNum = await fbDb.runTransaction(async (tx) => {
+            const snap = await tx.get(counterRef);
+            const current = snap.exists ? Number(snap.data()?.lastSeq || 0) : 0;
+            const next = Math.max(current, localMax) + 1;
+            tx.set(counterRef, { lastSeq: next, updatedAt: new Date().toISOString() }, { merge: true });
+            return next;
+          });
+          return `${prefix}${String(nextNum).padStart(4, '0')}`;
+        } catch {
+          // Fall back cleanly if offline or if Firestore rules haven't allowed /counters yet
+        }
+      }
+      return nextLocalCode();
     }
 
     function generateClientPin() {
@@ -467,6 +515,14 @@
         el.classList.add('opacity-0');
         setTimeout(() => el.remove(), 250);
       }, 3200);
+    }
+
+    function debounce(fn, ms = 200) {
+      let timer;
+      return (...args) => {
+        clearTimeout(timer);
+        timer = setTimeout(() => fn(...args), ms);
+      };
     }
 
     function openPinModal(roleKey) {
@@ -534,8 +590,8 @@
         };
       }
       return {
-        incoming: appsAtW4.filter((a) => !a.w4bReceivedAt),
-        active: appsAtW4.filter((a) => Boolean(a.w4bReceivedAt) && a.stepData?.w4?.wasteStatus !== 'Passed'),
+        incoming: appsAtW4.filter((a) => a.stepData?.w4?.healthStatus === 'Passed' && !a.w4bReceivedAt),
+        active: appsAtW4.filter((a) => a.stepData?.w4?.healthStatus === 'Passed' && Boolean(a.w4bReceivedAt) && a.stepData?.w4?.wasteStatus !== 'Passed'),
         done: appsAtW4.filter((a) => a.stepData?.w4?.wasteStatus === 'Passed'),
       };
     }
@@ -579,7 +635,7 @@
       if (!area) return;
       if (!app.clientPin) {
         app.clientPin = generateClientPin();
-        saveApps();
+        saveApp(app);
       }
       const base = `${window.location.origin}${window.location.pathname.replace(/index\.html$/i, '')}client-tracker.html`;
       const trackUrl = `${base}?code=${encodeURIComponent(app.code)}&pin=${encodeURIComponent(app.clientPin)}`;
@@ -589,11 +645,6 @@
         <div class="w-full text-center space-y-2 bg-white text-black" style="font-size:11px; line-height:1.35;">
           <p class="font-extrabold uppercase tracking-wider" style="font-size:12px;">2027 Tricycle Franchise Renewal</p>
           <p style="font-size:10px; border-bottom:1px dashed #000; padding-bottom:4px;">Client Tracking Slip</p>
-
-          <div style="padding-top:4px;">
-            <p style="font-size:10px; text-transform:uppercase;">Tracking Code</p>
-            <p class="font-mono font-extrabold" style="font-size:17px; letter-spacing:1px;">${esc(app.code)}</p>
-          </div>
 
           <div style="padding-top:4px;">
             <p style="font-size:10px; text-transform:uppercase;">Queue Number</p>
@@ -663,19 +714,19 @@
                 2027 Franchise Renewal Portal
               </span>
               <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-2">Select Your Assigned Station</h1>
-              <p class="text-sm text-slate-500 mt-1">Sign in with your station username &amp; password (connected to Firebase Live).</p>
+              <p class="text-sm text-slate-500 mt-1">Sign in with your station username & password (connected to Firebase Live).</p>
             </div>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
               <a href="client-tracker.html" target="_blank" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold">
                 Public Client Tracker ↗
+              </a>
+              <a href="queue-display.html" target="_blank" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold">
+                TV Queue Monitor ↗
               </a>
               <button type="button" data-login="admin" class="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold cursor-pointer">
                 Admin Portal
               </button>
             </div>
-            <a href="queue-display.html" target="_blank" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold">
-              TV Queue Monitor ↗
-            </a>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -763,8 +814,8 @@
                 <textarea id="w1-notes" rows="2" placeholder="Optional remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
               </div>
 
-              <button type="submit" class="w-full px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold cursor-pointer">
-                Create Record, Print Slip &amp; Forward to Window 2
+              <button id="w1-submit-btn" type="submit" class="w-full px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-semibold cursor-pointer">
+                Create Record, Print Slip & Forward to Window 2
               </button>
             </form>
           </section>
@@ -796,12 +847,15 @@
         });
       });
 
-      document.getElementById('w1-form').addEventListener('submit', (e) => {
+      document.getElementById('w1-form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const btn = document.getElementById('w1-submit-btn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Generating Queue Number…'; }
         const checks = [...document.querySelectorAll('.w1-chk:checked')].map((el) => el.value);
         const now = new Date().toISOString();
+        const code = await allocateNextCode();
         const app = {
-          code: nextCode(),
+          code,
           clientPin: generateClientPin(),
           applicantName: document.getElementById('w1-name').value.trim(),
           franchiseNo: document.getElementById('w1-franchise').value.trim().toUpperCase(),
@@ -828,8 +882,7 @@
           history: [],
         };
         addHistory(app, 1, 'Forwarded to Window 2', `${checks.length} requirement(s) checked; QR slip issued.`);
-        state.applications.unshift(app);
-        saveApps();
+        saveApp(app);
         toast(`Created ${app.code} & forwarded to Window 2`, 'success');
         printSlip(app);
         render();
@@ -908,7 +961,7 @@
           app.receivedAt = new Date().toISOString();
           app.receivedBy = w.label;
           addHistory(app, winId, `Received at ${w.label}`, 'Slip acknowledged.');
-          saveApps();
+          saveApp(app);
           state.selectedCode = app.code;
           toast(`Received ${app.code} at ${w.label}`, 'success');
           render();
@@ -932,7 +985,7 @@
             </div>
             <label class="flex items-center gap-2 text-xs font-medium text-slate-700"><input id="w2-cert" type="checkbox" ${d.certPrinted ? 'checked' : ''}/> Certification Printed</label>
             <textarea id="w2-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(d.notes || '')}</textarea>
-            <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold cursor-pointer">Save Payment &amp; Forward to Window 3</button>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold cursor-pointer">Save Payment & Forward to Window 3</button>
           </form>
         `;
       }
@@ -950,7 +1003,7 @@
             <textarea id="w3-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(d.notes || '')}</textarea>
             <div class="flex flex-wrap gap-2">
               <button type="button" id="w3-draft-btn" class="px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer">Save ID Progress (Draft)</button>
-              <button type="submit" id="w3-submit-btn" ${allDone ? '' : 'disabled'} class="px-4 py-2.5 rounded-xl text-white text-sm font-semibold ${allDone ? 'bg-violet-700 hover:bg-violet-800 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'}">Complete ID &amp; Forward to Window 4</button>
+              <button type="submit" id="w3-submit-btn" ${allDone ? '' : 'disabled'} class="px-4 py-2.5 rounded-xl text-white text-sm font-semibold ${allDone ? 'bg-violet-700 hover:bg-violet-800 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'}">Complete ID & Forward to Window 4</button>
             </div>
           </form>
         `;
@@ -961,7 +1014,7 @@
           <form id="win-action-form" class="space-y-3">
             <div><label class="block text-xs font-semibold text-slate-700 mb-1">Mayor's Permit No. *</label><input id="w5-permit" required value="${esc(d.permitNo || '')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono"/></div>
             <textarea id="w5-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(d.notes || '')}</textarea>
-            <button type="submit" class="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold cursor-pointer">Confirm Permit &amp; Forward to Window 6</button>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold cursor-pointer">Confirm Permit & Forward to Window 6</button>
           </form>
         `;
       }
@@ -974,7 +1027,7 @@
               <div><label class="block text-xs font-semibold text-slate-700 mb-1">Claimed By *</label><input id="w6-by" required value="${esc(d.claimedBy || 'Owner')}" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"/></div>
             </div>
             <textarea id="w6-notes" rows="2" placeholder="Remarks..." class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">${esc(d.notes || '')}</textarea>
-            <button type="submit" class="px-4 py-2.5 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-sm font-semibold cursor-pointer">Release Plates/Stickers &amp; Complete Renewal</button>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white text-sm font-semibold cursor-pointer">Release Plates/Stickers & Complete Renewal</button>
           </form>
         `;
       }
@@ -1003,7 +1056,7 @@
             notes: document.getElementById('w3-notes').value.trim(),
           };
           addHistory(app, 3, 'ID Progress Saved (Draft)', app.stepData.w3.notes || 'Partial progress saved.');
-          saveApps();
+          saveApp(app);
           toast(`Saved draft for ${app.code}`, 'info');
           render();
         });
@@ -1067,7 +1120,7 @@
           app.status = 'Completed';
           addHistory(app, 6, 'Transaction Completed', `Plates/stickers ${app.stepData.w6.plateRef} released to ${app.stepData.w6.claimedBy}.`);
         }
-        saveApps();
+        saveApp(app);
         state.selectedCode = null;
         toast(`Updated ${app.code}`, 'success');
         render();
@@ -1160,7 +1213,7 @@
             app.w4bReceivedBy = meta.label;
           }
           addHistory(app, 4, `Received at ${meta.label}`, 'Accountability receive logged.');
-          saveApps();
+          saveApp(app);
           state.selectedCode = app.code;
           toast(`Received ${app.code} at ${meta.label}`, 'success');
           render();
@@ -1197,7 +1250,7 @@
           } else {
             toast(`${meta.short} approved for ${sel.code}. Waiting for partner office.`, 'success');
           }
-          saveApps();
+          saveApp(sel);
           state.selectedCode = null;
           render();
         });
@@ -1289,7 +1342,6 @@
           r.status,
         ].map(csvEscape).join(',')),
       ];
-      // Add UTF-8 BOM so Microsoft Excel opens peso signs & special chars cleanly
       const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1328,7 +1380,6 @@
 
       return `
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <!-- Donut Chart: Overall Status -->
           <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 flex items-center gap-5">
             <div class="relative w-28 h-28 shrink-0">
               <svg viewBox="0 0 100 100" class="w-full h-full -rotate-90">
@@ -1358,7 +1409,6 @@
             </div>
           </div>
 
-          <!-- Bar Chart: Active Applications by Window -->
           <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 flex flex-col justify-between gap-4">
             <div class="flex items-center justify-between">
               <h2 class="text-sm font-bold text-slate-900">Active Queue by Window</h2>
@@ -1388,7 +1438,33 @@
       const total = state.applications.length;
       const done = state.applications.filter((a) => a.status === 'Completed').length;
       const active = total - done;
-      const txRows = buildTransactionRows();
+
+      const appQ = state.adminSearch.trim().toLowerCase();
+      const filteredApps = state.applications.filter((a) => {
+        if (state.adminFilterStatus === 'active' && a.status === 'Completed') return false;
+        if (state.adminFilterStatus === 'completed' && a.status !== 'Completed') return false;
+        if (!appQ) return true;
+        return (
+          String(a.code || '').toLowerCase().includes(appQ) ||
+          String(a.applicantName || '').toLowerCase().includes(appQ) ||
+          String(a.franchiseNo || '').toLowerCase().includes(appQ)
+        );
+      });
+      const shownApps = filteredApps.slice(0, state.adminPageSize);
+
+      const allTxRows = buildTransactionRows();
+      const txQ = state.txSearch.trim().toLowerCase();
+      const filteredTxRows = !txQ
+        ? allTxRows
+        : allTxRows.filter((r) =>
+            String(r.code).toLowerCase().includes(txQ) ||
+            String(r.applicantName).toLowerCase().includes(txQ) ||
+            String(r.franchiseNo).toLowerCase().includes(txQ) ||
+            String(r.windowLabel).toLowerCase().includes(txQ) ||
+            String(r.action).toLowerCase().includes(txQ)
+          );
+      const shownTxRows = filteredTxRows.slice(0, state.txPageSize);
+
       const settingsBtnHtml = `
         <button id="btn-toggle-settings" type="button"
           class="px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer shrink-0 ${state.showAdminSettings ? 'border-royal-600 bg-royal-50 text-royal-800' : 'border-slate-300 hover:bg-slate-50 text-slate-700'}">
@@ -1410,7 +1486,6 @@
           ${renderAdminAnalytics(total, active, done)}
 
           ${state.showAdminSettings ? `
-            <!-- Admin: Window 1 Requirements Checklist Manager -->
             <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <div>
@@ -1456,46 +1531,64 @@
             </section>
           ` : ''}
 
-          <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-            <div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
-                <h2 class="text-sm font-bold text-slate-900">Active Applications Summary</h2>
-                <span class="text-xs text-slate-500">${total} record(s)</span>
+                <h2 class="text-sm font-bold text-slate-900">Applications Summary</h2>
+                <span class="text-xs text-slate-500">Showing ${shownApps.length} of ${filteredApps.length} matching record(s)</span>
               </div>
-              <button id="btn-toggle-tx-history" type="button"
-                class="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold cursor-pointer">
-                ${state.showTransactionHistory ? 'Hide Transaction History' : `View Transaction History (${txRows.length})`}
-              </button>
+              <div class="flex flex-wrap items-center gap-2">
+                <input id="admin-app-search" type="text" value="${esc(state.adminSearch)}" placeholder="Search code, name, franchise..."
+                  class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-royal-600"/>
+                <select id="admin-status-filter" class="rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 bg-white">
+                  <option value="active" ${state.adminFilterStatus === 'active' ? 'selected' : ''}>In Progress</option>
+                  <option value="completed" ${state.adminFilterStatus === 'completed' ? 'selected' : ''}>Completed</option>
+                  <option value="all" ${state.adminFilterStatus === 'all' ? 'selected' : ''}>All Statuses</option>
+                </select>
+                <button id="btn-toggle-tx-history" type="button"
+                  class="px-3.5 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold cursor-pointer">
+                  ${state.showTransactionHistory ? 'Hide Transaction History' : `View Transaction History (${allTxRows.length})`}
+                </button>
+              </div>
             </div>
-            <table class="w-full text-left text-xs">
-              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px]">
-                <tr>
-                  <th class="p-3">Code</th><th class="p-3">Applicant</th><th class="p-3">Franchise</th>
-                  <th class="p-3">Window</th><th class="p-3">Status</th><th class="p-3">Updated</th>
-                  <th class="p-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-slate-100">
-                ${state.applications.length === 0 ? `
-                  <tr><td colspan="7" class="p-6 text-center text-slate-400">No renewal records in database yet.</td></tr>
-                ` : state.applications.map((a) => `
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px]">
                   <tr>
-                    <td class="p-3 font-mono font-bold">${esc(a.code)}</td>
-                    <td class="p-3">${esc(a.applicantName)}</td>
-                    <td class="p-3 font-mono">${esc(a.franchiseNo)}</td>
-                    <td class="p-3">W${a.currentWindow}</td>
-                    <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${a.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${esc(a.status)}</span></td>
-                    <td class="p-3 text-slate-500">${fmtTime(a.updatedAt)}</td>
-                    <td class="p-3 text-right whitespace-nowrap">
-                      <button type="button" data-delete-app="${esc(a.code)}" data-confirm="0"
-                        class="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer">
-                        Delete
-                      </button>
-                    </td>
+                    <th class="p-3">Code</th><th class="p-3">Applicant</th><th class="p-3">Franchise</th>
+                    <th class="p-3">Window</th><th class="p-3">Status</th><th class="p-3">Updated</th>
+                    <th class="p-3 text-right">Action</th>
                   </tr>
-                `).join('')}
-              </tbody>
-            </table>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                  ${shownApps.length === 0 ? `
+                    <tr><td colspan="7" class="p-6 text-center text-slate-400">No matching renewal records.</td></tr>
+                  ` : shownApps.map((a) => `
+                    <tr>
+                      <td class="p-3 font-mono font-bold">${esc(a.code)}</td>
+                      <td class="p-3">${esc(a.applicantName)}</td>
+                      <td class="p-3 font-mono">${esc(a.franchiseNo)}</td>
+                      <td class="p-3">W${a.currentWindow}</td>
+                      <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${a.status === 'Completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${esc(a.status)}</span></td>
+                      <td class="p-3 text-slate-500">${fmtTime(a.updatedAt)}</td>
+                      <td class="p-3 text-right whitespace-nowrap">
+                        <button type="button" data-delete-app="${esc(a.code)}" data-confirm="0"
+                          class="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold cursor-pointer">
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+            ${filteredApps.length > shownApps.length ? `
+              <div class="p-3 border-t border-slate-100 text-center">
+                <button id="btn-load-more-apps" type="button" class="px-4 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+                  Load 50 More (${filteredApps.length - shownApps.length} remaining)
+                </button>
+              </div>
+            ` : ''}
           </div>
 
           ${state.showTransactionHistory ? `
@@ -1503,10 +1596,10 @@
               <div class="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 class="text-sm font-bold text-slate-900">All Transaction History</h2>
-                  <p class="text-xs text-slate-500">Read-only audit log across every window, office, and handoff (${txRows.length} event(s)).</p>
+                  <p class="text-xs text-slate-500">Showing ${shownTxRows.length} of ${filteredTxRows.length} matching event(s).</p>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <input id="tx-search" type="text" placeholder="Search code, name, window..." class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-royal-600"/>
+                  <input id="tx-search" type="text" value="${esc(state.txSearch)}" placeholder="Search code, name, window..." class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-royal-600"/>
                   <button id="btn-export-excel-2" type="button" class="px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold cursor-pointer">
                     Export Excel
                   </button>
@@ -1527,9 +1620,9 @@
                     </tr>
                   </thead>
                   <tbody id="tx-tbody" class="divide-y divide-slate-100">
-                    ${txRows.length === 0 ? `
-                      <tr><td colspan="8" class="p-6 text-center text-slate-400">No transaction history recorded yet.</td></tr>
-                    ` : txRows.map((r) => `
+                    ${shownTxRows.length === 0 ? `
+                      <tr><td colspan="8" class="p-6 text-center text-slate-400">No matching transaction history.</td></tr>
+                    ` : shownTxRows.map((r) => `
                       <tr class="tx-row">
                         <td class="p-3 text-slate-500 whitespace-nowrap">${fmtTime(r.timestamp)}</td>
                         <td class="p-3 font-mono font-bold text-slate-900 whitespace-nowrap">${esc(r.code)}</td>
@@ -1544,6 +1637,13 @@
                   </tbody>
                 </table>
               </div>
+              ${filteredTxRows.length > shownTxRows.length ? `
+                <div class="p-3 border-t border-slate-100 text-center">
+                  <button id="btn-load-more-tx" type="button" class="px-4 py-1.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+                    Load 50 More (${filteredTxRows.length - shownTxRows.length} remaining)
+                  </button>
+                </div>
+              ` : ''}
             </section>
           ` : ''}
         </main>
@@ -1558,6 +1658,31 @@
       document.getElementById('btn-export-excel-2')?.addEventListener('click', exportTransactionsToExcel);
       document.getElementById('btn-toggle-tx-history')?.addEventListener('click', () => {
         state.showTransactionHistory = !state.showTransactionHistory;
+        render();
+      });
+
+      document.getElementById('admin-status-filter')?.addEventListener('change', (e) => {
+        state.adminFilterStatus = e.target.value;
+        state.adminPageSize = 50;
+        render();
+      });
+      document.getElementById('admin-app-search')?.addEventListener('input', debounce((e) => {
+        state.adminSearch = e.target.value;
+        state.adminPageSize = 50;
+        render();
+      }, 220));
+      document.getElementById('btn-load-more-apps')?.addEventListener('click', () => {
+        state.adminPageSize += 50;
+        render();
+      });
+
+      document.getElementById('tx-search')?.addEventListener('input', debounce((e) => {
+        state.txSearch = e.target.value;
+        state.txPageSize = 50;
+        render();
+      }, 220));
+      document.getElementById('btn-load-more-tx')?.addEventListener('click', () => {
+        state.txPageSize += 50;
         render();
       });
 
@@ -1651,7 +1776,7 @@
               await fbDb.collection('applications').doc(code).delete();
             }
             state.applications = state.applications.filter((a) => a.code !== code);
-            localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
+            writeLocalAppsCache();
             toast(`Deleted ${code} permanently`, 'success');
             render();
           } catch (err) {
@@ -1660,12 +1785,6 @@
             btn.textContent = 'Delete';
             toast(`Delete failed: ${err?.message || 'Check Firestore Rules for admin delete.'}`, 'error');
           }
-        });
-      });
-      document.getElementById('tx-search')?.addEventListener('input', (e) => {
-        const q = e.target.value.trim().toLowerCase();
-        document.querySelectorAll('.tx-row').forEach((tr) => {
-          tr.classList.toggle('hidden', q && !tr.textContent.toLowerCase().includes(q));
         });
       });
     }
