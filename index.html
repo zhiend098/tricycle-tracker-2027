@@ -121,6 +121,28 @@
     </div>
   </div>
 
+  <!-- Confirm / Cancel Verification Modal -->
+  <div id="confirm-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+      <div>
+        <span id="confirm-badge" class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-royal-50 text-royal-700 border border-royal-200">
+          Verification Required
+        </span>
+        <h2 id="confirm-title" class="text-lg font-bold text-slate-900 mt-2">Confirm Submission</h2>
+        <p id="confirm-message" class="text-xs text-slate-600 mt-1"></p>
+      </div>
+      <div id="confirm-detail" class="hidden rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs font-mono text-slate-800 whitespace-pre-line"></div>
+      <div class="flex gap-2 pt-1">
+        <button id="confirm-cancel-btn" type="button" class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer">
+          Cancel
+        </button>
+        <button id="confirm-ok-btn" type="button" class="flex-1 px-4 py-2.5 rounded-xl bg-royal-700 hover:bg-royal-800 text-white text-sm font-semibold cursor-pointer">
+          Confirm & Submit
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Main App Shell -->
   <div id="app"></div>
 
@@ -263,7 +285,6 @@
       try {
         localStorage.setItem(STORAGE_KEYS.APPS, JSON.stringify(state.applications));
       } catch {
-        // Fallback when localStorage hits quota on large volumes: keep active + most recent 300
         const trimmed = state.applications
           .filter((a) => a.status !== 'Completed')
           .concat(state.applications.filter((a) => a.status === 'Completed').slice(0, 100))
@@ -276,7 +297,6 @@
       }
     }
 
-    // Single-record saver: writes ONLY the mutated document to Firestore (avoids full-collection batch writes)
     function saveApp(app) {
       if (!app || !app.code) return;
       const idx = state.applications.findIndex((a) => a.code === app.code);
@@ -462,7 +482,6 @@
       return `${prefix}${String(max + 1).padStart(4, '0')}`;
     }
 
-    // Atomic daily counter via Firestore transaction so multiple W1 PCs never generate duplicate numbers
     async function allocateNextCode() {
       const dateKey = todayPrefix();
       const prefix = `${dateKey}-`;
@@ -524,6 +543,48 @@
         timer = setTimeout(() => fn(...args), ms);
       };
     }
+
+    let confirmResolver = null;
+
+    function closeConfirmModal(result = false) {
+      const modal = document.getElementById('confirm-modal');
+      if (modal) modal.classList.add('hidden');
+      if (confirmResolver) {
+        const resolve = confirmResolver;
+        confirmResolver = null;
+        resolve(result);
+      }
+    }
+
+    function confirmAction({
+      badge = 'Verification Required',
+      title = 'Confirm Submission',
+      message = 'Please double-check the details before proceeding.',
+      detail = '',
+      confirmText = 'Confirm & Submit',
+      confirmClass = 'bg-royal-700 hover:bg-royal-800 text-white',
+    } = {}) {
+      return new Promise((resolve) => {
+        confirmResolver = resolve;
+        document.getElementById('confirm-badge').textContent = badge;
+        document.getElementById('confirm-title').textContent = title;
+        document.getElementById('confirm-message').textContent = message;
+        const detailEl = document.getElementById('confirm-detail');
+        detailEl.textContent = detail;
+        detailEl.classList.toggle('hidden', !detail);
+        const okBtn = document.getElementById('confirm-ok-btn');
+        okBtn.textContent = confirmText;
+        okBtn.className = `flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${confirmClass}`;
+        document.getElementById('confirm-modal').classList.remove('hidden');
+        okBtn.focus();
+      });
+    }
+
+    document.getElementById('confirm-cancel-btn')?.addEventListener('click', () => closeConfirmModal(false));
+    document.getElementById('confirm-ok-btn')?.addEventListener('click', () => closeConfirmModal(true));
+    document.getElementById('confirm-modal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'confirm-modal') closeConfirmModal(false);
+    });
 
     function openPinModal(roleKey) {
       state.pendingLoginRole = roleKey;
@@ -849,17 +910,31 @@
 
       document.getElementById('w1-form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const name = document.getElementById('w1-name').value.trim();
+        const franchiseNo = document.getElementById('w1-franchise').value.trim().toUpperCase();
+        const plateNo = document.getElementById('w1-plate').value.trim().toUpperCase();
+        const checks = [...document.querySelectorAll('.w1-chk:checked')].map((el) => el.value);
+
+        const confirmed = await confirmAction({
+          badge: 'Window 1 • Intake',
+          title: 'Create Record & Forward to Window 2?',
+          message: 'This will allocate a queue number, print the QR slip, and send the record to Window 2.',
+          detail: `Applicant: ${name}\nFranchise: ${franchiseNo}${plateNo ? `\nPlate: ${plateNo}` : ''}\nChecks Verified: ${checks.length}`,
+          confirmText: 'Confirm & Create',
+          confirmClass: 'bg-blue-700 hover:bg-blue-800 text-white',
+        });
+        if (!confirmed) return;
+
         const btn = document.getElementById('w1-submit-btn');
         if (btn) { btn.disabled = true; btn.textContent = 'Generating Queue Number…'; }
-        const checks = [...document.querySelectorAll('.w1-chk:checked')].map((el) => el.value);
         const now = new Date().toISOString();
         const code = await allocateNextCode();
         const app = {
           code,
           clientPin: generateClientPin(),
-          applicantName: document.getElementById('w1-name').value.trim(),
-          franchiseNo: document.getElementById('w1-franchise').value.trim().toUpperCase(),
-          plateNo: document.getElementById('w1-plate').value.trim().toUpperCase(),
+          applicantName: name,
+          franchiseNo,
+          plateNo,
           contactNo: document.getElementById('w1-contact').value.trim(),
           currentWindow: 2,
           handoffStatus: 'PendingReceive',
@@ -1062,12 +1137,24 @@
         });
       }
 
-      form.addEventListener('submit', (e) => {
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (winId === 2) {
+          const orNo = document.getElementById('w2-or').value.trim();
+          const amount = document.getElementById('w2-amt').value.trim();
+          const confirmed = await confirmAction({
+            badge: 'Window 2 • Forward',
+            title: 'Submit Payment & Forward to Window 3?',
+            message: 'Confirm payment details before sending this slip to Window 3.',
+            detail: `Code: ${app.code}\nApplicant: ${app.applicantName}\nO.R. #: ${orNo}\nAmount: ₱${amount}`,
+            confirmText: 'Confirm & Forward',
+            confirmClass: 'bg-indigo-700 hover:bg-indigo-800 text-white',
+          });
+          if (!confirmed) return;
+
           app.stepData.w2 = {
-            orNo: document.getElementById('w2-or').value.trim(),
-            amount: document.getElementById('w2-amt').value.trim(),
+            orNo,
+            amount,
             certPrinted: document.getElementById('w2-cert').checked,
             notes: document.getElementById('w2-notes').value.trim(),
           };
@@ -1085,8 +1172,19 @@
             toast('Please check all 3 ID steps before forwarding.', 'error');
             return;
           }
+          const idNo = document.getElementById('w3-id').value.trim();
+          const confirmed = await confirmAction({
+            badge: 'Window 3 • Forward',
+            title: 'Complete ID & Forward to Window 4?',
+            message: 'Confirm ID issuance before sending this slip to Window 4.A.',
+            detail: `Code: ${app.code}\nApplicant: ${app.applicantName}\nID Control #: ${idNo}`,
+            confirmText: 'Confirm & Forward',
+            confirmClass: 'bg-violet-700 hover:bg-violet-800 text-white',
+          });
+          if (!confirmed) return;
+
           app.stepData.w3 = {
-            idNo: document.getElementById('w3-id').value.trim(),
+            idNo,
             photoTaken: photo, detailsVerified: verify, idIssued: issued,
             notes: document.getElementById('w3-notes').value.trim(),
           };
@@ -1099,8 +1197,19 @@
           app.w4bReceivedBy = null;
           addHistory(app, 3, 'Forwarded to Window 4', `ID Control #${app.stepData.w3.idNo} issued.`);
         } else if (winId === 5) {
+          const permitNo = document.getElementById('w5-permit').value.trim();
+          const confirmed = await confirmAction({
+            badge: 'Window 5 • Forward',
+            title: 'Confirm Permit & Forward to Window 6?',
+            message: "Confirm Mayor's Permit details before forwarding to Window 6 releasing.",
+            detail: `Code: ${app.code}\nApplicant: ${app.applicantName}\nPermit #: ${permitNo}`,
+            confirmText: 'Confirm & Forward',
+            confirmClass: 'bg-amber-600 hover:bg-amber-700 text-white',
+          });
+          if (!confirmed) return;
+
           app.stepData.w5 = {
-            permitNo: document.getElementById('w5-permit').value.trim(),
+            permitNo,
             permitReceived: true,
             notes: document.getElementById('w5-notes').value.trim(),
           };
@@ -1111,9 +1220,21 @@
           app.receivedBy = null;
           addHistory(app, 5, 'Forwarded to Window 6', `Mayor's Permit #${app.stepData.w5.permitNo}.`);
         } else if (winId === 6) {
+          const plateRef = document.getElementById('w6-plate').value.trim();
+          const claimedBy = document.getElementById('w6-by').value.trim();
+          const confirmed = await confirmAction({
+            badge: 'Window 6 • Final Release',
+            title: 'Release Plates/Stickers & Complete Renewal?',
+            message: 'This marks the application as Completed and removes it from active TV queues.',
+            detail: `Code: ${app.code}\nApplicant: ${app.applicantName}\nPlate/Sticker Ref: ${plateRef}\nClaimed By: ${claimedBy}`,
+            confirmText: 'Confirm Release',
+            confirmClass: 'bg-emerald-700 hover:bg-emerald-800 text-white',
+          });
+          if (!confirmed) return;
+
           app.stepData.w6 = {
-            plateRef: document.getElementById('w6-plate').value.trim(),
-            claimedBy: document.getElementById('w6-by').value.trim(),
+            plateRef,
+            claimedBy,
             notes: document.getElementById('w6-notes').value.trim(),
           };
           if (!app.completedWindows.includes(6)) app.completedWindows.push(6);
@@ -1222,10 +1343,28 @@
 
       const form = document.getElementById('sub-form');
       if (form && sel) {
-        form.addEventListener('submit', (e) => {
+        form.addEventListener('submit', async (e) => {
           e.preventDefault();
           const ref = document.getElementById('sub-ref').value.trim();
           const notes = document.getElementById('sub-notes').value.trim();
+          const partnerPassed = isHealth
+            ? sel.stepData?.w4?.wasteStatus === 'Passed'
+            : sel.stepData?.w4?.healthStatus === 'Passed';
+
+          const confirmed = await confirmAction({
+            badge: `${meta.short} • Clearance`,
+            title: partnerPassed
+              ? `Approve ${meta.short} & Forward to Window 5?`
+              : `Approve ${meta.short} Clearance?`,
+            message: partnerPassed
+              ? 'Both W4.A and W4.B will be cleared and this record will advance to Window 5.'
+              : `Confirm clearance reference before saving ${meta.short} status.`,
+            detail: `Code: ${sel.code}\nApplicant: ${sel.applicantName}\nRef #: ${ref}`,
+            confirmText: partnerPassed ? 'Confirm & Forward to W5' : 'Confirm Approval',
+            confirmClass: `${t.bg} hover:opacity-90 text-white`,
+          });
+          if (!confirmed) return;
+
           if (!sel.stepData.w4) sel.stepData.w4 = {};
           if (isHealth) {
             sel.stepData.w4.healthStatus = 'Passed';
