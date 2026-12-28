@@ -66,15 +66,6 @@
       WINDOWS: 'tfrt_2027_rbac_windows_v2',
     };
 
-    const WINDOW_THEMES = {
-      1: { bg: 'bg-blue-700', soft: 'bg-blue-50', text: 'text-blue-700', border: 'border-blue-200' },
-      2: { bg: 'bg-indigo-700', soft: 'bg-indigo-50', text: 'text-indigo-700', border: 'border-indigo-200' },
-      3: { bg: 'bg-violet-700', soft: 'bg-violet-50', text: 'text-violet-700', border: 'border-violet-200' },
-      4: { bg: 'bg-emerald-700', soft: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
-      5: { bg: 'bg-amber-600', soft: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200' },
-      6: { bg: 'bg-cyan-700', soft: 'bg-cyan-50', text: 'text-cyan-700', border: 'border-cyan-200' },
-    };
-
     const DEFAULT_WINDOWS = [
       { id: 1, short: 'W1', label: 'Window 1', title: 'Submission of Requirements / Documents' },
       { id: 2, short: 'W2', label: 'Window 2', title: 'Payment of Fees' },
@@ -107,7 +98,7 @@
     }
 
     function esc(s) {
-      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(s ?? '').replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"');
     }
 
     function fmtTime(iso) {
@@ -179,36 +170,6 @@
       render();
     }
 
-    function renderFloorStrip(windows, activeWinId) {
-      const card = (w) => {
-        const isActive = activeWinId === w.id;
-        const t = WINDOW_THEMES[w.id];
-        return `
-          <div class="rounded-xl border p-2.5 flex flex-col justify-between transition ${isActive ? `${t.soft} ${t.border} ring-2 ring-offset-1 ring-slate-300` : 'bg-white border-slate-200'}">
-            <span class="text-[10px] font-extrabold uppercase tracking-wider ${t.text}">${esc(w.short)}</span>
-            <p class="text-[11px] font-bold text-slate-900 leading-tight mt-1 line-clamp-2">${esc(w.title)}</p>
-          </div>
-        `;
-      };
-      const door = `
-        <div class="rounded-xl border border-dashed border-slate-300 bg-slate-100 p-2.5 flex flex-col items-center justify-center text-center">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-600">OFFICE ENTRANCE</span>
-          <span class="text-[10px] text-slate-400 mt-0.5">Staff Entry Only</span>
-        </div>
-      `;
-      return `
-        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 items-stretch">
-          ${card(windows[0])}
-          ${card(windows[1])}
-          ${door}
-          ${card(windows[2])}
-          ${card(windows[3])}
-          ${card(windows[4])}
-          ${card(windows[5])}
-        </div>
-      `;
-    }
-
     function render() {
       const windows = loadWindows();
       const apps = loadApps();
@@ -231,7 +192,7 @@
             </div>
             <div class="flex flex-wrap sm:flex-nowrap gap-2">
               <input id="client-search" type="text" value="${esc(queryCode)}" placeholder="TF-2027-1228-0001"
-              class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase w-full sm:w-48 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
+                class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase w-full sm:w-48 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
               <input id="client-pin" type="text" inputmode="numeric" maxlength="4" value="${esc(queryPin)}" placeholder="PIN"
                 class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono text-center w-24 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
               <button id="client-search-btn" type="button"
@@ -317,11 +278,6 @@
                 `).join('')}
               </div>
             `}
-          </div>
-
-          <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 shadow-xs">
-            <p class="text-xs font-bold uppercase tracking-wider text-slate-600">Office Floor Strip</p>
-            ${renderFloorStrip(windows, app ? app.currentWindow : null)}
           </div>
         </div>
       `;
