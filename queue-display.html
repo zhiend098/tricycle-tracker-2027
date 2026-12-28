@@ -108,14 +108,22 @@
         return active.filter((a) => Number(a.currentWindow) === 4 && a.stepData?.w4?.healthStatus !== 'Passed');
       }
       if (key === 'w4b') {
-        return active.filter((a) => Number(a.currentWindow) === 4 && a.stepData?.w4?.wasteStatus !== 'Passed');
+        return active.filter(
+          (a) =>
+            Number(a.currentWindow) === 4 &&
+            a.stepData?.w4?.healthStatus === 'Passed' &&
+            a.stepData?.w4?.wasteStatus !== 'Passed'
+        );
       }
       const winId = Number(key.replace('w', ''));
       return active.filter((a) => Number(a.currentWindow) === winId);
     }
 
     function isIncoming(app, key) {
-      if (key === 'w4b') return !app.w4bReceivedAt;
+      if (key === 'w4b') {
+        // W4.A is already Passed here; treat as Incoming until W4.B clicks Receive
+        return !app.w4bReceivedAt;
+      }
       return app.handoffStatus === 'PendingReceive';
     }
 
