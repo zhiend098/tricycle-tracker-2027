@@ -84,6 +84,23 @@
       return parts.length ? parts[parts.length - 1] : String(code || '');
     }
 
+    function codeDateTag(code) {
+      const parts = String(code || '').split('-');
+      const mmdd = parts[2] || '';
+      return mmdd.length === 4 ? `${mmdd.slice(0, 2)}/${mmdd.slice(2)}` : '';
+    }
+
+    function todayMmdd() {
+      const now = new Date();
+      return `${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    }
+
+    function isPriorDayCode(code) {
+      const parts = String(code || '').split('-');
+      const mmdd = parts[2] || '';
+      return mmdd.length === 4 && mmdd !== todayMmdd();
+    }
+
     function esc(s) {
       return String(s ?? '').replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"');
     }
@@ -167,7 +184,8 @@
 
     function renderBoard(apps) {
       const grid = document.getElementById('queue-grid');
-      const totalActive = apps.filter((a) => a.status !== 'Completed').length;
+      const activeApps = apps.filter((a) => a.status !== 'Completed');
+      const totalActive = activeApps.length;
       const totalDone = apps.filter((a) => a.status === 'Completed').length;
       document.getElementById('tv-summary').textContent = `${totalActive} Active • ${totalDone} Completed`;
 
@@ -176,6 +194,13 @@
         ? `Latest Issued (W1): ${shortCode(latest.code)} (${latest.code})`
         : 'Latest Issued (W1): —';
 
+      // Track duplicate trailing numbers across active records so carry-over slips stay distinguishable
+      const activeShortCounts = new Map();
+      activeApps.forEach((a) => {
+        const s = shortCode(a.code);
+        activeShortCounts.set(s, (activeShortCounts.get(s) || 0) + 1);
+      });
+
       grid.innerHTML = QUEUE_COLUMNS.map((col) => {
         const list = appsForColumn(apps, col.key)
           .sort((a, b) => String(a.updatedAt || a.createdAt || '').localeCompare(String(b.updatedAt || b.createdAt || '')));
@@ -183,6 +208,37 @@
         const serving = list.filter((a) => !isIncoming(a, col.key));
         const incoming = list.filter((a) => isIncoming(a, col.key));
         const density = getDensity(list.length);
+
+        const renderCard = (a, mode) => {
+          const sCode = shortCode(a.code);
+          const dateTag = codeDateTag(a.code);
+          const priorDay = isPriorDayCode(a.code);
+          const hasCollision = (activeShortCounts.get(sCode) || 0) > 1;
+          const displayNum = hasCollision && dateTag ? `${dateTag}-${sCode}` : sCode;
+
+          const isServe = mode === 'serving';
+          const boxClass = isServe
+            ? `bg-slate-800/90 border-2 ${priorDay ? 'border-amber-400/70' : col.cardBorder}`
+            : `bg-slate-900 border border-dashed ${priorDay ? 'border-amber-400/80' : 'border-amber-500/50'}`;
+          const labelClass = isServe ? col.accent : 'text-amber-400';
+          const numClass = isServe
+            ? `${density.serveNum} font-black text-white`
+            : `${density.incNum} font-bold text-amber-200`;
+
+          return `
+            <div class="rounded-xl ${boxClass} ${density.cardPad} text-center relative">
+              <div class="flex items-center justify-center gap-1.5">
+                <p class="${density.label} font-extrabold uppercase tracking-wider ${labelClass} leading-none">${isServe ? 'Serving' : 'Incoming'}</p>
+                ${priorDay && dateTag ? `
+                  <span class="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[9px] font-bold leading-none">
+                    ${esc(dateTag)}
+                  </span>
+                ` : ''}
+              </div>
+              <p class="${numClass} font-mono tracking-wider leading-tight mt-0.5">${esc(displayNum)}</p>
+            </div>
+          `;
+        };
 
         return `
           <section class="bg-slate-900 rounded-2xl border border-slate-800 flex flex-col overflow-hidden shadow-lg min-h-0">
@@ -201,19 +257,8 @@
                 </div>
               ` : ''}
 
-              ${serving.map((a) => `
-                <div class="rounded-xl bg-slate-800/90 border-2 ${col.cardBorder} ${density.cardPad} text-center">
-                  <p class="${density.label} font-extrabold uppercase tracking-wider ${col.accent} leading-none">Serving</p>
-                  <p class="${density.serveNum} font-mono font-black text-white tracking-wider leading-tight mt-0.5">${esc(shortCode(a.code))}</p>
-                </div>
-              `).join('')}
-
-              ${incoming.map((a) => `
-                <div class="rounded-xl bg-slate-900 border border-dashed border-amber-500/50 ${density.cardPad} text-center">
-                  <p class="${density.label} font-bold uppercase tracking-wider text-amber-400 leading-none">Incoming</p>
-                  <p class="${density.incNum} font-mono font-bold text-amber-200 tracking-wider leading-tight mt-0.5">${esc(shortCode(a.code))}</p>
-                </div>
-              `).join('')}
+              ${serving.map((a) => renderCard(a, 'serving')).join('')}
+              ${incoming.map((a) => renderCard(a, 'incoming')).join('')}
             </div>
           </section>
         `;
