@@ -46,7 +46,7 @@
   </header>
 
   <!-- 6-Column Wide TV Grid (W2, W3, W4.A, W4.B, W5, W6) -->
-  <main id="queue-grid" class="flex-1 p-4 lg:p-6 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 overflow-hidden"></main>
+  <main id="queue-grid" class="flex-1 p-4 lg:p-6 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 overflow-hidden min-h-0"></main>
 
   <!-- Footer Ticker -->
   <footer class="bg-blue-900/90 border-t border-blue-700 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs lg:text-sm font-semibold text-blue-100 shrink-0">
@@ -64,6 +64,8 @@
       appId: '1:87509688188:web:f4bdcf1ed14d66ab0dcef9',
       measurementId: 'G-8JFJS2VZMC',
     };
+
+    const STORAGE_KEY_APPS = 'tfrt_2027_rbac_apps_v2';
 
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     const fbDb = firebase.firestore();
@@ -121,10 +123,46 @@
 
     function isIncoming(app, key) {
       if (key === 'w4b') {
-        // W4.A is already Passed here; treat as Incoming until W4.B clicks Receive
         return !app.w4bReceivedAt;
       }
       return app.handoffStatus === 'PendingReceive';
+    }
+
+    function getDensity(count) {
+      if (count <= 3) {
+        return {
+          wrap: 'space-y-2.5 p-3',
+          cardPad: 'px-3 py-3',
+          label: 'text-[10px]',
+          serveNum: 'text-3xl lg:text-4xl',
+          incNum: 'text-2xl lg:text-3xl',
+        };
+      }
+      if (count <= 6) {
+        return {
+          wrap: 'space-y-2 p-2.5',
+          cardPad: 'px-2.5 py-2',
+          label: 'text-[9px]',
+          serveNum: 'text-2xl lg:text-3xl',
+          incNum: 'text-xl lg:text-2xl',
+        };
+      }
+      if (count <= 10) {
+        return {
+          wrap: 'space-y-1.5 p-2',
+          cardPad: 'px-2 py-1.5',
+          label: 'text-[9px]',
+          serveNum: 'text-xl lg:text-2xl',
+          incNum: 'text-lg lg:text-xl',
+        };
+      }
+      return {
+        wrap: 'grid grid-cols-2 gap-1.5 p-2 content-start',
+        cardPad: 'px-1.5 py-1.5',
+        label: 'text-[8px]',
+        serveNum: 'text-base lg:text-lg',
+        incNum: 'text-sm lg:text-base',
+      };
     }
 
     function renderBoard(apps) {
@@ -144,9 +182,10 @@
 
         const serving = list.filter((a) => !isIncoming(a, col.key));
         const incoming = list.filter((a) => isIncoming(a, col.key));
+        const density = getDensity(list.length);
 
         return `
-          <section class="bg-slate-900 rounded-2xl border border-slate-800 flex flex-col overflow-hidden shadow-lg">
+          <section class="bg-slate-900 rounded-2xl border border-slate-800 flex flex-col overflow-hidden shadow-lg min-h-0">
             <div class="${col.headerBg} px-4 py-3 shrink-0">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-lg font-black tracking-wide text-white">${esc(col.label)}</span>
@@ -155,24 +194,24 @@
               <p class="text-[11px] font-semibold text-white/90 truncate mt-0.5">${esc(col.title)}</p>
             </div>
 
-            <div class="flex-1 p-3 space-y-2.5 overflow-y-auto">
+            <div class="flex-1 ${density.wrap} overflow-y-auto min-h-0">
               ${list.length === 0 ? `
-                <div class="h-full min-h-[120px] flex items-center justify-center text-center">
+                <div class="h-full min-h-[120px] flex items-center justify-center text-center col-span-full">
                   <p class="text-sm font-semibold text-slate-600">No Queue</p>
                 </div>
               ` : ''}
 
               ${serving.map((a) => `
-                <div class="rounded-xl bg-slate-800/90 border-2 ${col.cardBorder} px-3 py-3 text-center">
-                  <p class="text-[10px] font-extrabold uppercase tracking-wider ${col.accent}">Serving</p>
-                  <p class="text-3xl lg:text-4xl font-mono font-black text-white tracking-wider leading-tight mt-0.5">${esc(shortCode(a.code))}</p>
+                <div class="rounded-xl bg-slate-800/90 border-2 ${col.cardBorder} ${density.cardPad} text-center">
+                  <p class="${density.label} font-extrabold uppercase tracking-wider ${col.accent} leading-none">Serving</p>
+                  <p class="${density.serveNum} font-mono font-black text-white tracking-wider leading-tight mt-0.5">${esc(shortCode(a.code))}</p>
                 </div>
               `).join('')}
 
               ${incoming.map((a) => `
-                <div class="rounded-xl bg-slate-900 border border-dashed border-amber-500/50 px-3 py-2.5 text-center">
-                  <p class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Incoming</p>
-                  <p class="text-2xl lg:text-3xl font-mono font-bold text-amber-200 tracking-wider leading-tight mt-0.5">${esc(shortCode(a.code))}</p>
+                <div class="rounded-xl bg-slate-900 border border-dashed border-amber-500/50 ${density.cardPad} text-center">
+                  <p class="${density.label} font-bold uppercase tracking-wider text-amber-400 leading-none">Incoming</p>
+                  <p class="${density.incNum} font-mono font-bold text-amber-200 tracking-wider leading-tight mt-0.5">${esc(shortCode(a.code))}</p>
                 </div>
               `).join('')}
             </div>
@@ -192,6 +231,16 @@
       }
     }
 
+    function loadLocalFallback() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_APPS);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+
     fbDb.collection('applications').onSnapshot(
       (snap) => {
         setBadge('live', 'LIVE');
@@ -201,6 +250,7 @@
       (err) => {
         console.error('Queue monitor error:', err);
         setBadge('err', err?.code === 'permission-denied' ? 'PERMISSION DENIED' : 'OFFLINE');
+        renderBoard(loadLocalFallback());
       }
     );
   </script>
