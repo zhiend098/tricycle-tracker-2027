@@ -567,6 +567,7 @@
 
     function printSlip(app) {
       const area = document.getElementById('print-slip-area');
+      const shortNo = String(app.code || '').split('-').pop();
       if (!area) return;
       if (!app.clientPin) {
         app.clientPin = generateClientPin();
@@ -584,6 +585,12 @@
           <div style="padding-top:4px;">
             <p style="font-size:10px; text-transform:uppercase;">Tracking Code</p>
             <p class="font-mono font-extrabold" style="font-size:17px; letter-spacing:1px;">${esc(app.code)}</p>
+          </div>
+
+          <div style="padding-top:4px;">
+            <p style="font-size:10px; text-transform:uppercase;">Queue Number</p>
+            <p class="font-mono font-extrabold" style="font-size:32px; letter-spacing:2px; line-height:1;">${esc(shortNo)}</p>
+            <p class="font-mono" style="font-size:10px; margin-top:2px;">Ref: ${esc(app.code)}</p>
           </div>
 
           <div style="border:1.5px dashed #000; display:inline-block; padding:4px 12px; margin:2px auto;">
@@ -658,6 +665,9 @@
                 Admin Portal
               </button>
             </div>
+            <a href="queue-display.html" target="_blank" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold">
+              TV Queue Monitor ↗
+            </a>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
