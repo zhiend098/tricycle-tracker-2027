@@ -34,9 +34,9 @@
         <p id="tv-clock" class="text-2xl lg:text-3xl font-mono font-extrabold text-white leading-none">--:--:--</p>
         <p id="tv-date" class="text-xs text-slate-400 mt-1">Loading date…</p>
       </div>
-      <div id="conn-badge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
-        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-        LIVE
+      <div id="conn-badge" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold">
+        <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+        CONNECTING
       </div>
       <button id="btn-fullscreen" type="button"
         class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 cursor-pointer">
@@ -45,14 +45,12 @@
     </div>
   </header>
 
-  <!-- 6-Column Wide TV Grid -->
-  <main id="queue-grid" class="flex-1 p-4 lg:p-6 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 overflow-hidden">
-    <!-- Rendered dynamically -->
-  </main>
+  <!-- 6-Column Wide TV Grid (W2, W3, W4.A, W4.B, W5, W6) -->
+  <main id="queue-grid" class="flex-1 p-4 lg:p-6 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 overflow-hidden"></main>
 
   <!-- Footer Ticker -->
-  <footer class="bg-blue-900/90 border-t border-blue-700 px-6 py-2.5 flex items-center justify-between text-xs lg:text-sm font-semibold text-blue-100 shrink-0">
-    <span>Please keep your printed slip ready and proceed to your assigned window when your number appears.</span>
+  <footer class="bg-blue-900/90 border-t border-blue-700 px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs lg:text-sm font-semibold text-blue-100 shrink-0">
+    <span id="tv-latest">Latest Issued (W1): —</span>
     <span id="tv-summary" class="font-mono text-white">0 Active • 0 Completed</span>
   </footer>
 
@@ -70,13 +68,13 @@
     if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
     const fbDb = firebase.firestore();
 
-    const WINDOWS = [
-      { id: 1, short: 'W1', label: 'Window 1', title: 'Requirements & Intake', headerBg: 'bg-blue-700', accent: 'text-blue-300', cardBorder: 'border-blue-500/40' },
-      { id: 2, short: 'W2', label: 'Window 2', title: 'Payment of Fees', headerBg: 'bg-indigo-700', accent: 'text-indigo-300', cardBorder: 'border-indigo-500/40' },
-      { id: 3, short: 'W3', label: 'Window 3', title: 'ID Processing', headerBg: 'bg-violet-700', accent: 'text-violet-300', cardBorder: 'border-violet-500/40' },
-      { id: 4, short: 'W4', label: 'Window 4', title: 'Health & Solid Waste', headerBg: 'bg-emerald-700', accent: 'text-emerald-300', cardBorder: 'border-emerald-500/40' },
-      { id: 5, short: 'W5', label: 'Window 5', title: "Mayor's Permit", headerBg: 'bg-amber-600', accent: 'text-amber-300', cardBorder: 'border-amber-500/40' },
-      { id: 6, short: 'W6', label: 'Window 6', title: 'Plates & Stickers', headerBg: 'bg-cyan-700', accent: 'text-cyan-300', cardBorder: 'border-cyan-500/40' },
+    const QUEUE_COLUMNS = [
+      { key: 'w2',  winId: 2, label: 'Window 2',   title: 'Payment of Fees',          headerBg: 'bg-indigo-700',  accent: 'text-indigo-300',  cardBorder: 'border-indigo-500/40' },
+      { key: 'w3',  winId: 3, label: 'Window 3',   title: 'ID Processing',            headerBg: 'bg-violet-700',  accent: 'text-violet-300',  cardBorder: 'border-violet-500/40' },
+      { key: 'w4a', winId: 4, label: 'Window 4.A', title: 'City Health (Sanitary)',   headerBg: 'bg-emerald-700', accent: 'text-emerald-300', cardBorder: 'border-emerald-500/40' },
+      { key: 'w4b', winId: 4, label: 'Window 4.B', title: 'City Environment (Waste)', headerBg: 'bg-teal-700',    accent: 'text-teal-300',    cardBorder: 'border-teal-500/40' },
+      { key: 'w5',  winId: 5, label: 'Window 5',   title: "Mayor's Permit",           headerBg: 'bg-amber-600',   accent: 'text-amber-300',   cardBorder: 'border-amber-500/40' },
+      { key: 'w6',  winId: 6, label: 'Window 6',   title: 'Plates & Stickers',        headerBg: 'bg-cyan-700',    accent: 'text-cyan-300',    cardBorder: 'border-cyan-500/40' },
     ];
 
     function shortCode(code) {
@@ -104,28 +102,49 @@
       }
     });
 
+    function appsForColumn(apps, key) {
+      const active = apps.filter((a) => a.status !== 'Completed');
+      if (key === 'w4a') {
+        return active.filter((a) => Number(a.currentWindow) === 4 && a.stepData?.w4?.healthStatus !== 'Passed');
+      }
+      if (key === 'w4b') {
+        return active.filter((a) => Number(a.currentWindow) === 4 && a.stepData?.w4?.wasteStatus !== 'Passed');
+      }
+      const winId = Number(key.replace('w', ''));
+      return active.filter((a) => Number(a.currentWindow) === winId);
+    }
+
+    function isIncoming(app, key) {
+      if (key === 'w4b') return !app.w4bReceivedAt;
+      return app.handoffStatus === 'PendingReceive';
+    }
+
     function renderBoard(apps) {
       const grid = document.getElementById('queue-grid');
       const totalActive = apps.filter((a) => a.status !== 'Completed').length;
       const totalDone = apps.filter((a) => a.status === 'Completed').length;
       document.getElementById('tv-summary').textContent = `${totalActive} Active • ${totalDone} Completed`;
 
-      grid.innerHTML = WINDOWS.map((w) => {
-        const list = apps
-          .filter((a) => a.status !== 'Completed' && Number(a.currentWindow) === w.id)
+      const latest = [...apps].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+      document.getElementById('tv-latest').textContent = latest
+        ? `Latest Issued (W1): ${shortCode(latest.code)} (${latest.code})`
+        : 'Latest Issued (W1): —';
+
+      grid.innerHTML = QUEUE_COLUMNS.map((col) => {
+        const list = appsForColumn(apps, col.key)
           .sort((a, b) => String(a.updatedAt || a.createdAt || '').localeCompare(String(b.updatedAt || b.createdAt || '')));
 
-        const serving = list.filter((a) => a.handoffStatus !== 'PendingReceive');
-        const incoming = list.filter((a) => a.handoffStatus === 'PendingReceive');
+        const serving = list.filter((a) => !isIncoming(a, col.key));
+        const incoming = list.filter((a) => isIncoming(a, col.key));
 
         return `
           <section class="bg-slate-900 rounded-2xl border border-slate-800 flex flex-col overflow-hidden shadow-lg">
-            <div class="${w.headerBg} px-4 py-3 shrink-0">
+            <div class="${col.headerBg} px-4 py-3 shrink-0">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-lg font-black tracking-wide text-white">${esc(w.label)}</span>
+                <span class="text-lg font-black tracking-wide text-white">${esc(col.label)}</span>
                 <span class="px-2 py-0.5 rounded-full bg-black/25 text-white text-xs font-extrabold">${list.length}</span>
               </div>
-              <p class="text-[11px] font-semibold text-white/90 truncate mt-0.5">${esc(w.title)}</p>
+              <p class="text-[11px] font-semibold text-white/90 truncate mt-0.5">${esc(col.title)}</p>
             </div>
 
             <div class="flex-1 p-3 space-y-2.5 overflow-y-auto">
@@ -136,15 +155,9 @@
               ` : ''}
 
               ${serving.map((a) => `
-                <div class="rounded-xl bg-slate-800/90 border-2 ${w.cardBorder} px-3 py-3 text-center">
-                  <p class="text-[10px] font-extrabold uppercase tracking-wider ${w.accent}">Serving</p>
+                <div class="rounded-xl bg-slate-800/90 border-2 ${col.cardBorder} px-3 py-3 text-center">
+                  <p class="text-[10px] font-extrabold uppercase tracking-wider ${col.accent}">Serving</p>
                   <p class="text-3xl lg:text-4xl font-mono font-black text-white tracking-wider leading-tight mt-0.5">${esc(shortCode(a.code))}</p>
-                  ${w.id === 4 ? `
-                    <div class="flex justify-center gap-1.5 mt-2 text-[10px] font-bold">
-                      <span class="px-1.5 py-0.5 rounded ${a.stepData?.w4?.healthStatus === 'Passed' ? 'bg-emerald-600/30 text-emerald-300' : 'bg-slate-700 text-slate-300'}">Health</span>
-                      <span class="px-1.5 py-0.5 rounded ${a.stepData?.w4?.wasteStatus === 'Passed' ? 'bg-teal-600/30 text-teal-300' : 'bg-slate-700 text-slate-300'}">Waste</span>
-                    </div>
-                  ` : ''}
                 </div>
               `).join('')}
 
@@ -160,15 +173,26 @@
       }).join('');
     }
 
+    function setBadge(state, text) {
+      const badge = document.getElementById('conn-badge');
+      if (state === 'live') {
+        badge.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold';
+        badge.innerHTML = '<span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>' + esc(text);
+      } else {
+        badge.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-bold';
+        badge.textContent = text;
+      }
+    }
+
     fbDb.collection('applications').onSnapshot(
       (snap) => {
+        setBadge('live', 'LIVE');
         const apps = snap.docs.map((doc) => ({ code: doc.id, ...doc.data() }));
         renderBoard(apps);
       },
-      () => {
-        const badge = document.getElementById('conn-badge');
-        badge.className = 'inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-bold';
-        badge.textContent = 'OFFLINE';
+      (err) => {
+        console.error('Queue monitor error:', err);
+        setBadge('err', err?.code === 'permission-denied' ? 'PERMISSION DENIED' : 'OFFLINE');
       }
     );
   </script>
