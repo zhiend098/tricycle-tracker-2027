@@ -97,6 +97,26 @@
       }
     }
 
+    function normalizeTrackingCode(raw) {
+      const trimmed = String(raw || '').trim().toUpperCase();
+      const cleaned = trimmed.replace(/[^A-Z0-9]/g, '');
+      if (!cleaned) return '';
+
+      // TF202712280001 -> TF-2027-1228-0001
+      const datedMatch = cleaned.match(/^(TF)(\d{4})(\d{4})(\d{4,})$/);
+      if (datedMatch) {
+        return `${datedMatch[1]}-${datedMatch[2]}-${datedMatch[3]}-${datedMatch[4]}`;
+      }
+
+      // TF20270001 -> TF-2027-0001 (legacy fallback)
+      const legacyMatch = cleaned.match(/^(TF)(\d{4})(\d{4,})$/);
+      if (legacyMatch) {
+        return `${legacyMatch[1]}-${legacyMatch[2]}-${legacyMatch[3]}`;
+      }
+
+      return trimmed;
+    }
+
     function esc(s) {
       return String(s ?? '').replace(/&/g, '&').replace(/</g, '<').replace(/>/g, '>').replace(/"/g, '"');
     }
@@ -111,20 +131,25 @@
     }
 
     const urlParams = new URLSearchParams(window.location.search);
-    let queryCode = (urlParams.get('code') || '').trim().toUpperCase();
+    let queryCode = normalizeTrackingCode(urlParams.get('code') || '');
     let queryPin = (urlParams.get('pin') || '').trim();
     let currentRemoteApp = null;
     let isLoading = false;
     let pinError = '';
 
     async function fetchAppFromFirebase(code) {
-      if (!fbDb || !code) return null;
+      const normalized = normalizeTrackingCode(code);
+      if (!fbDb || !normalized) return null;
       try {
-        const snap = await fbDb.collection('applications').doc(code.toUpperCase()).get();
+        let snap = await fbDb.collection('applications').doc(normalized).get();
+        const compactId = normalized.replace(/[^A-Z0-9]/g, '');
+        if (!snap.exists && compactId && compactId !== normalized) {
+          snap = await fbDb.collection('applications').doc(compactId).get();
+        }
         if (!snap.exists) return null;
         const row = snap.data() || {};
         return {
-          code: row.code || snap.id,
+          code: normalizeTrackingCode(row.code || snap.id),
           clientPin: row.clientPin ? String(row.clientPin).trim() : '',
           applicantName: row.applicantName || '',
           franchiseNo: row.franchiseNo || '',
@@ -141,7 +166,7 @@
     }
 
     async function lookupCode(code, pin = '') {
-      queryCode = String(code || '').trim().toUpperCase();
+      queryCode = normalizeTrackingCode(code);
       queryPin = String(pin || '').trim();
       pinError = '';
       if (!queryCode) {
@@ -173,7 +198,9 @@
     function render() {
       const windows = loadWindows();
       const apps = loadApps();
-      const app = queryCode ? (currentRemoteApp || apps.find((a) => String(a.code).toUpperCase() === queryCode)) : null;
+      const app = queryCode
+        ? (currentRemoteApp || apps.find((a) => normalizeTrackingCode(a.code) === queryCode))
+        : null;
       const pct = !app ? 0 : app.status === 'Completed' ? 100 : Math.round(((app.currentWindow - 1) / 6) * 100);
       let root = document.getElementById('client-root');
       if (!root) {
@@ -188,11 +215,11 @@
           <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
             <div>
               <h2 class="text-base font-bold text-slate-900">Track Your Renewal</h2>
-              <p class="text-xs text-slate-500">Enter the tracking code and 4-digit PIN from your Window 1 slip.</p>
+              <p class="text-xs text-slate-500">Enter the code (with or without dashes, e.g. <span class="font-mono">TF-2027-1228-0001</span> or <span class="font-mono">TF202712280001</span>) and 4-digit PIN.</p>
             </div>
             <div class="flex flex-wrap sm:flex-nowrap gap-2">
-              <input id="client-search" type="text" value="${esc(queryCode)}" placeholder="TF-2027-1228-0001"
-                class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase w-full sm:w-48 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
+              <input id="client-search" type="text" value="${esc(queryCode)}" placeholder="TF-2027-1228-0001 or TF202712280001"
+                class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
               <input id="client-pin" type="text" inputmode="numeric" maxlength="4" value="${esc(queryPin)}" placeholder="PIN"
                 class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono text-center w-24 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
               <button id="client-search-btn" type="button"
@@ -206,7 +233,7 @@
             ${!queryCode ? `
               <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1 shadow-xs">
                 <p class="text-sm font-bold text-slate-900">Enter Your Tracking Code</p>
-                <p class="text-xs text-slate-500">Use the code printed on your Window 1 QR slip (e.g., <span class="font-mono font-semibold">TF-2027-0001</span>).</p>
+                <p class="text-xs text-slate-500">Use the code printed on your Window 1 QR slip (e.g., <span class="font-mono font-semibold">TF-2027-1228-0001</span> or <span class="font-mono font-semibold">TF202712280001</span>).</p>
               </div>
             ` : isLoading ? `
               <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1 shadow-xs">
