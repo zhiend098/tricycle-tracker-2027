@@ -121,8 +121,10 @@
 
     const urlParams = new URLSearchParams(window.location.search);
     let queryCode = (urlParams.get('code') || '').trim().toUpperCase();
+    let queryPin = (urlParams.get('pin') || '').trim();
     let currentRemoteApp = null;
     let isLoading = false;
+    let pinError = '';
 
     async function fetchAppFromFirebase(code) {
       if (!fbDb || !code) return null;
@@ -132,6 +134,7 @@
         const row = snap.data() || {};
         return {
           code: row.code || snap.id,
+          clientPin: row.clientPin ? String(row.clientPin).trim() : '',
           applicantName: row.applicantName || '',
           franchiseNo: row.franchiseNo || '',
           currentWindow: row.currentWindow || 1,
@@ -146,8 +149,10 @@
       }
     }
 
-    async function lookupCode(code) {
+    async function lookupCode(code, pin = '') {
       queryCode = String(code || '').trim().toUpperCase();
+      queryPin = String(pin || '').trim();
+      pinError = '';
       if (!queryCode) {
         currentRemoteApp = null;
         isLoading = false;
@@ -156,7 +161,20 @@
       }
       isLoading = true;
       render();
-      currentRemoteApp = await fetchAppFromFirebase(queryCode);
+      const found = await fetchAppFromFirebase(queryCode);
+      if (found && found.clientPin) {
+        if (!queryPin) {
+          currentRemoteApp = null;
+          pinError = 'Please enter the 4-digit PIN printed on your tracking slip.';
+        } else if (queryPin !== found.clientPin) {
+          currentRemoteApp = null;
+          pinError = 'Invalid PIN for this tracking code. Please check your printed slip.';
+        } else {
+          currentRemoteApp = found;
+        }
+      } else {
+        currentRemoteApp = found;
+      }
       isLoading = false;
       render();
     }
@@ -209,11 +227,13 @@
           <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
             <div>
               <h2 class="text-base font-bold text-slate-900">Track Your Renewal</h2>
-              <p class="text-xs text-slate-500">Enter the tracking number from your Window 1 slip.</p>
+              <p class="text-xs text-slate-500">Enter the tracking code and 4-digit PIN from your Window 1 slip.</p>
             </div>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap sm:flex-nowrap gap-2">
               <input id="client-search" type="text" value="${esc(queryCode)}" placeholder="TF-2027-0001"
-                class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
+                class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono uppercase w-full sm:w-40 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
+              <input id="client-pin" type="text" inputmode="numeric" maxlength="4" value="${esc(queryPin)}" placeholder="PIN"
+                class="rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono text-center w-24 focus:outline-none focus:ring-2 focus:ring-royal-600"/>
               <button id="client-search-btn" type="button"
                 class="px-4 py-2 rounded-xl bg-royal-700 hover:bg-royal-800 text-white text-sm font-semibold cursor-pointer shrink-0">
                 Check
@@ -231,6 +251,11 @@
               <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1 shadow-xs">
                 <p class="text-sm font-bold text-slate-900">Checking live status…</p>
                 <p class="text-xs text-slate-500">Connecting to database for <span class="font-mono font-semibold">${esc(queryCode)}</span></p>
+              </div>
+            ` : pinError ? `
+              <div class="bg-white rounded-2xl border border-rose-200 p-6 text-center space-y-1 shadow-xs">
+                <p class="text-sm font-bold text-rose-700">Access Protected</p>
+                <p class="text-xs text-slate-600">${esc(pinError)}</p>
               </div>
             ` : !app ? `
               <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-1 shadow-xs">
@@ -303,18 +328,19 @@
 
       const searchBtn = document.getElementById('client-search-btn');
       const searchInput = document.getElementById('client-search');
+      const pinInput = document.getElementById('client-pin');
       if (searchBtn && searchInput) {
-        searchBtn.addEventListener('click', () => lookupCode(searchInput.value));
-        searchInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') lookupCode(e.target.value);
-        });
+        const trigger = () => lookupCode(searchInput.value, pinInput ? pinInput.value : '');
+        searchBtn.addEventListener('click', trigger);
+        searchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') trigger(); });
+        if (pinInput) pinInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') trigger(); });
       }
     }
 
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => lookupCode(queryCode));
+      document.addEventListener('DOMContentLoaded', () => lookupCode(queryCode, queryPin));
     } else {
-      lookupCode(queryCode);
+      lookupCode(queryCode, queryPin);
     }
   </script>
 </body>
