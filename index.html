@@ -59,8 +59,10 @@
         font-family: 'Inter', Arial, sans-serif;
         text-align: center;
       }
-      #print-qr-box img,
-      #print-qr-box canvas {
+     #print-qr-box canvas {
+        display: none !important;
+      }
+      #print-qr-box img {
         width: 42mm !important;
         height: 42mm !important;
         margin: 0 auto !important;
@@ -607,6 +609,7 @@
 
       const qrBox = document.getElementById('print-qr-box');
       if (qrBox && typeof QRCode !== 'undefined') {
+        qrBox.innerHTML = '';
         new QRCode(qrBox, { text: trackUrl, width: 156, height: 156 });
       }
       setTimeout(() => {
