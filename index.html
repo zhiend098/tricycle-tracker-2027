@@ -33,15 +33,38 @@
       },
     };
   </script>
-  <style>
+ <style>
+    @page {
+      size: 80mm auto;
+      margin: 0;
+    }
     @media print {
+      html, body {
+        width: 80mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #fff !important;
+        color: #000 !important;
+      }
       body * { visibility: hidden !important; }
       #print-slip-area, #print-slip-area * { visibility: visible !important; }
       #print-slip-area {
         position: fixed !important;
-        left: 0; top: 0; width: 100%;
-        padding: 24px;
+        left: 0;
+        top: 0;
+        width: 74mm !important; /* Safe printable width inside 80mm roll */
+        margin: 0 auto !important;
+        padding: 4mm 3mm !important;
         background: #fff !important;
+        font-family: 'Inter', Arial, sans-serif;
+        text-align: center;
+      }
+      #print-qr-box img,
+      #print-qr-box canvas {
+        width: 42mm !important;
+        height: 42mm !important;
+        margin: 0 auto !important;
+        display: block !important;
       }
       .no-print { display: none !important; }
     }
@@ -407,6 +430,10 @@
       return `TF-2027-${String(max + 1).padStart(4, '0')}`;
     }
 
+    function generateClientPin() {
+      return String(Math.floor(1000 + Math.random() * 9000));
+    }
+
     function addHistory(app, windowId, action, note = '') {
       const now = new Date().toISOString();
       if (!Array.isArray(app.history)) app.history = [];
@@ -539,24 +566,48 @@
     function printSlip(app) {
       const area = document.getElementById('print-slip-area');
       if (!area) return;
-      const trackUrl = `${window.location.origin}${window.location.pathname.replace(/index\.html$/i, '')}client-tracker.html?code=${encodeURIComponent(app.code)}`;
+      if (!app.clientPin) {
+        app.clientPin = generateClientPin();
+        saveApps();
+      }
+      const base = `${window.location.origin}${window.location.pathname.replace(/index\.html$/i, '')}client-tracker.html`;
+      const trackUrl = `${base}?code=${encodeURIComponent(app.code)}&pin=${encodeURIComponent(app.clientPin)}`;
+
       area.classList.remove('hidden');
       area.innerHTML = `
-        <div class="max-w-sm mx-auto border-2 border-slate-900 rounded-2xl p-5 text-center space-y-3 bg-white">
-          <p class="text-[11px] font-extrabold uppercase tracking-wider text-slate-600">2027 Tricycle Franchise Renewal</p>
-          <p class="text-2xl font-mono font-extrabold text-slate-900">${esc(app.code)}</p>
-          <div id="print-qr-box" class="flex justify-center py-2"></div>
-          <div class="text-xs space-y-0.5 text-slate-700">
-            <p class="font-bold text-sm text-slate-900">${esc(app.applicantName)}</p>
-            <p>Franchise: <span class="font-mono font-semibold">${esc(app.franchiseNo)}</span></p>
-            <p>Date: ${fmtTime(app.createdAt)}</p>
+        <div class="w-full text-center space-y-2 bg-white text-black" style="font-size:11px; line-height:1.35;">
+          <p class="font-extrabold uppercase tracking-wider" style="font-size:12px;">2027 Tricycle Franchise Renewal</p>
+          <p style="font-size:10px; border-bottom:1px dashed #000; padding-bottom:4px;">Client Tracking Slip</p>
+
+          <div style="padding-top:4px;">
+            <p style="font-size:10px; text-transform:uppercase;">Tracking Code</p>
+            <p class="font-mono font-extrabold" style="font-size:17px; letter-spacing:1px;">${esc(app.code)}</p>
           </div>
-          <p class="text-[10px] text-slate-500">Scan QR to check your live status anytime.</p>
+
+          <div style="border:1.5px dashed #000; display:inline-block; padding:4px 12px; margin:2px auto;">
+            <p style="font-size:9px; text-transform:uppercase; font-weight:700;">Security PIN</p>
+            <p class="font-mono font-extrabold" style="font-size:16px; letter-spacing:3px;">${esc(app.clientPin)}</p>
+          </div>
+
+          <div id="print-qr-box" class="flex justify-center py-1"></div>
+
+          <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:5px 0; font-size:11px;">
+            <p class="font-bold" style="font-size:12px;">${esc(app.applicantName)}</p>
+            <p>Franchise: <span class="font-mono font-semibold">${esc(app.franchiseNo)}</span></p>
+            ${app.plateNo ? `<p>Plate: <span class="font-mono font-semibold">${esc(app.plateNo)}</span></p>` : ''}
+            <p style="font-size:10px;">Date: ${fmtTime(app.createdAt)}</p>
+          </div>
+
+          <p style="font-size:9px; padding-top:2px;">
+            Scan QR or enter your Code & PIN online.<br/>
+            Keep this slip private.
+          </p>
         </div>
       `;
+
       const qrBox = document.getElementById('print-qr-box');
       if (qrBox && typeof QRCode !== 'undefined') {
-        new QRCode(qrBox, { text: trackUrl, width: 140, height: 140 });
+        new QRCode(qrBox, { text: trackUrl, width: 156, height: 156 });
       }
       setTimeout(() => {
         window.print();
@@ -730,6 +781,7 @@
         const now = new Date().toISOString();
         const app = {
           code: nextCode(),
+          clientPin: generateClientPin(),
           applicantName: document.getElementById('w1-name').value.trim(),
           franchiseNo: document.getElementById('w1-franchise').value.trim().toUpperCase(),
           plateNo: document.getElementById('w1-plate').value.trim().toUpperCase(),
