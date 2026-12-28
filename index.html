@@ -427,9 +427,17 @@
     }
 
     function nextCode() {
-      const nums = state.applications.map((a) => Number(String(a.code).split('-').pop()) || 0);
+      const now = new Date();
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      const prefix = `TF-2027-${mm}${dd}-`;
+
+      const nums = state.applications
+        .filter((a) => String(a.code || '').startsWith(prefix))
+        .map((a) => Number(String(a.code).split('-').pop()) || 0);
+
       const max = nums.length ? Math.max(...nums) : 0;
-      return `TF-2027-${String(max + 1).padStart(4, '0')}`;
+      return `${prefix}${String(max + 1).padStart(4, '0')}`;
     }
 
     function generateClientPin() {
